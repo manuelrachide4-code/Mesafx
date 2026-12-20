@@ -1,0 +1,616 @@
+import {
+  IndicatorConfig,
+  IndicatorKey,
+  PairSpec,
+  PairSymbol,
+  RiskConfig,
+  StrategyConfig,
+  Timeframe,
+  UserPreferencesDoc,
+} from '../types/forex';
+
+export const PAIR_SPECS: Record<string, PairSpec> = {
+  'EUR/USD': {
+    symbol: 'EUR/USD',
+    base: 'EUR',
+    quote: 'USD',
+    label: 'Euro / Dólar Americano',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 0.8,
+    seedPrice: 1.0842,
+    baseVolatility: 0.0014,
+    contractSize: 100000,
+    swapLongPips: -0.45,
+    swapShortPips: 0.18,
+  },
+  'GBP/USD': {
+    symbol: 'GBP/USD',
+    base: 'GBP',
+    quote: 'USD',
+    label: 'Libra Esterlina / Dólar',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.1,
+    seedPrice: 1.2685,
+    baseVolatility: 0.0018,
+    contractSize: 100000,
+    swapLongPips: -0.32,
+    swapShortPips: 0.12,
+  },
+  'USD/JPY': {
+    symbol: 'USD/JPY',
+    base: 'USD',
+    quote: 'JPY',
+    label: 'Dólar / Iene Japonês',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 0.9,
+    seedPrice: 151.45,
+    baseVolatility: 0.0019,
+    contractSize: 100000,
+    swapLongPips: 0.72,
+    swapShortPips: -1.15,
+  },
+  'USD/CHF': {
+    symbol: 'USD/CHF',
+    base: 'USD',
+    quote: 'CHF',
+    label: 'Dólar / Franco Suíço',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.2,
+    seedPrice: 0.8842,
+    baseVolatility: 0.0015,
+    contractSize: 100000,
+    swapLongPips: 0.35,
+    swapShortPips: -0.68,
+  },
+  'AUD/USD': {
+    symbol: 'AUD/USD',
+    base: 'AUD',
+    quote: 'USD',
+    label: 'Dólar Australiano / Dólar',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.0,
+    seedPrice: 0.6548,
+    baseVolatility: 0.0017,
+    contractSize: 100000,
+    swapLongPips: -0.18,
+    swapShortPips: -0.05,
+  },
+  'USD/CAD': {
+    symbol: 'USD/CAD',
+    base: 'USD',
+    quote: 'CAD',
+    label: 'Dólar / Dólar Canadense',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.3,
+    seedPrice: 1.3892,
+    baseVolatility: 0.0015,
+    contractSize: 100000,
+    swapLongPips: 0.22,
+    swapShortPips: -0.48,
+  },
+  'EUR/JPY': {
+    symbol: 'EUR/JPY',
+    base: 'EUR',
+    quote: 'JPY',
+    label: 'Euro / Iene Japonês',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 1.5,
+    seedPrice: 164.2,
+    baseVolatility: 0.0021,
+    contractSize: 100000,
+    swapLongPips: 0.41,
+    swapShortPips: -0.89,
+  },
+  'GBP/JPY': {
+    symbol: 'GBP/JPY',
+    base: 'GBP',
+    quote: 'JPY',
+    label: 'Libra / Iene Japonês',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 2.0,
+    seedPrice: 192.4,
+    baseVolatility: 0.0024,
+    contractSize: 100000,
+    swapLongPips: 0.62,
+    swapShortPips: -1.1,
+  },
+  'EUR/GBP': {
+    symbol: 'EUR/GBP',
+    base: 'EUR',
+    quote: 'GBP',
+    label: 'Euro / Libra Esterlina',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.2,
+    seedPrice: 0.854,
+    baseVolatility: 0.0012,
+    contractSize: 100000,
+    swapLongPips: -0.25,
+    swapShortPips: 0.05,
+  },
+  'NZD/USD': {
+    symbol: 'NZD/USD',
+    base: 'NZD',
+    quote: 'USD',
+    label: 'Dólar Neozelandês / Dólar',
+    decimals: 5,
+    pipSize: 0.0001,
+    baseSpreadPips: 1.4,
+    seedPrice: 0.592,
+    baseVolatility: 0.0018,
+    contractSize: 100000,
+    swapLongPips: -0.1,
+    swapShortPips: -0.2,
+  },
+  'AUD/JPY': {
+    symbol: 'AUD/JPY',
+    base: 'AUD',
+    quote: 'JPY',
+    label: 'Dólar Australiano / Iene',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 1.6,
+    seedPrice: 99.1,
+    baseVolatility: 0.0022,
+    contractSize: 100000,
+    swapLongPips: 0.55,
+    swapShortPips: -0.95,
+  },
+  'CAD/JPY': {
+    symbol: 'CAD/JPY',
+    base: 'CAD',
+    quote: 'JPY',
+    label: 'Dólar Canadense / Iene',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 1.8,
+    seedPrice: 109.1,
+    baseVolatility: 0.002,
+    contractSize: 100000,
+    swapLongPips: 0.45,
+    swapShortPips: -0.82,
+  },
+  'USD/ZAR': {
+    symbol: 'USD/ZAR',
+    base: 'USD',
+    quote: 'ZAR',
+    label: 'Dólar / Rand Sul-Africano',
+    decimals: 4,
+    pipSize: 0.001,
+    baseSpreadPips: 3.5,
+    seedPrice: 18.2,
+    baseVolatility: 0.0032,
+    contractSize: 100000,
+    swapLongPips: -1.4,
+    swapShortPips: 0.65,
+  },
+  'USD/MZN': {
+    symbol: 'USD/MZN',
+    base: 'USD',
+    quote: 'MZN',
+    label: 'Dólar / Metical Moçambicano',
+    decimals: 4,
+    pipSize: 0.01,
+    baseSpreadPips: 2.5,
+    seedPrice: 63.9,
+    baseVolatility: 0.0015,
+    contractSize: 100000,
+    swapLongPips: 0,
+    swapShortPips: 0,
+  },
+  'EUR/MZN': {
+    symbol: 'EUR/MZN',
+    base: 'EUR',
+    quote: 'MZN',
+    label: 'Euro / Metical Moçambicano',
+    decimals: 4,
+    pipSize: 0.01,
+    baseSpreadPips: 2.5,
+    seedPrice: 69.2,
+    baseVolatility: 0.0018,
+    contractSize: 100000,
+    swapLongPips: 0,
+    swapShortPips: 0,
+  },
+  'ZAR/MZN': {
+    symbol: 'ZAR/MZN',
+    base: 'ZAR',
+    quote: 'MZN',
+    label: 'Rand / Metical Moçambicano',
+    decimals: 4,
+    pipSize: 0.001,
+    baseSpreadPips: 2.5,
+    seedPrice: 3.5,
+    baseVolatility: 0.0022,
+    contractSize: 100000,
+    swapLongPips: 0,
+    swapShortPips: 0,
+  },
+  'USD/BRL': {
+    symbol: 'USD/BRL',
+    base: 'USD',
+    quote: 'BRL',
+    label: 'Dólar / Real Brasileiro',
+    decimals: 4,
+    pipSize: 0.001,
+    baseSpreadPips: 3.0,
+    seedPrice: 5.85,
+    baseVolatility: 0.0028,
+    contractSize: 100000,
+    swapLongPips: -0.9,
+    swapShortPips: 0.3,
+  },
+  'XAU/USD': {
+    symbol: 'XAU/USD',
+    base: 'XAU',
+    quote: 'USD',
+    label: 'Ouro / Dólar Americano',
+    decimals: 2,
+    pipSize: 0.1,
+    baseSpreadPips: 2.0,
+    seedPrice: 2650.0,
+    baseVolatility: 0.0024,
+    contractSize: 100,
+    swapLongPips: -0.6,
+    swapShortPips: 0.2,
+  },
+  'XAG/USD': {
+    symbol: 'XAG/USD',
+    base: 'XAG',
+    quote: 'USD',
+    label: 'Prata / Dólar Americano',
+    decimals: 3,
+    pipSize: 0.01,
+    baseSpreadPips: 2.2,
+    seedPrice: 31.2,
+    baseVolatility: 0.0031,
+    contractSize: 5000,
+    swapLongPips: -0.35,
+    swapShortPips: 0.1,
+  },
+  'BTC/USD': {
+    symbol: 'BTC/USD',
+    base: 'BTC',
+    quote: 'USD',
+    label: 'Bitcoin / Dólar Americano',
+    decimals: 2,
+    pipSize: 1.0,
+    baseSpreadPips: 5.0,
+    seedPrice: 95000.0,
+    baseVolatility: 0.0085,
+    contractSize: 1,
+    swapLongPips: -1.5,
+    swapShortPips: 0.5,
+  },
+};
+
+export function getPairSpec(pair: string): PairSpec {
+  const clean = (pair || 'EUR/USD').trim().toUpperCase();
+  if (PAIR_SPECS[clean]) return PAIR_SPECS[clean];
+
+  const [rawBase = 'EUR', rawQuote = 'USD'] = clean.split('/');
+  const base = rawBase.slice(0, 3);
+  const quote = rawQuote.slice(0, 3);
+
+  const isJpy = quote === 'JPY';
+  const isExotic = quote === 'MZN' || quote === 'ZAR' || quote === 'BRL' || quote === 'MXN';
+  const isMetalOrCrypto = base === 'XAU' || base === 'XAG' || base === 'BTC' || base === 'ETH';
+
+  const decimals = isMetalOrCrypto ? 2 : isJpy ? 3 : isExotic ? 4 : 5;
+  const pipSize =
+    base === 'BTC' || base === 'ETH'
+      ? 1.0
+      : base === 'XAU'
+      ? 0.1
+      : quote === 'MZN'
+      ? 0.01
+      : isJpy
+      ? 0.01
+      : isExotic
+      ? 0.001
+      : 0.0001;
+
+  return {
+    symbol: `${base}/${quote}`,
+    base,
+    quote,
+    label: `${base} / ${quote}`,
+    decimals,
+    pipSize,
+    baseSpreadPips: isMetalOrCrypto ? 2.5 : isExotic ? 2.5 : 1.5,
+    seedPrice: 1,
+    baseVolatility: 0.002,
+    contractSize: base === 'XAU' ? 100 : base === 'BTC' ? 1 : 100000,
+    swapLongPips: 0,
+    swapShortPips: 0,
+  };
+}
+
+export const PAIR_LIST: PairSymbol[] = [
+  'EUR/USD',
+  'GBP/USD',
+  'USD/JPY',
+  'USD/CHF',
+  'AUD/USD',
+  'USD/CAD',
+  'EUR/JPY',
+];
+
+export const PAIR_CATALOG_GROUPS: { label: string; pairs: string[] }[] = [
+  {
+    label: 'Principais (Majors)',
+    pairs: ['EUR/USD', 'GBP/USD', 'USD/JPY', 'USD/CHF', 'AUD/USD', 'USD/CAD', 'NZD/USD'],
+  },
+  {
+    label: 'Cruzamentos (Crosses)',
+    pairs: ['EUR/JPY', 'GBP/JPY', 'EUR/GBP', 'AUD/JPY', 'CAD/JPY'],
+  },
+  {
+    label: 'Moçambique, África & Emergentes',
+    pairs: ['USD/MZN', 'EUR/MZN', 'ZAR/MZN', 'USD/ZAR', 'USD/BRL'],
+  },
+  {
+    label: 'Metais & Cripto',
+    pairs: ['XAU/USD', 'XAG/USD', 'BTC/USD'],
+  },
+];
+
+export const ALL_INDICATORS: {
+  key: IndicatorKey;
+  label: string;
+  description: string;
+}[] = [
+  {
+    key: 'emaCross',
+    label: 'Cruzamento EMA',
+    description: 'Média rápida vs. média lenta para gatilho direcional.',
+  },
+  {
+    key: 'emaMacro',
+    label: 'Tendência EMA Longa',
+    description: 'Posição do preço acima ou abaixo da média de tendência.',
+  },
+  {
+    key: 'rsi',
+    label: 'RSI (Força Relativa)',
+    description: 'Sobrevenda/sobrecompra e pressão compradora ou vendedora.',
+  },
+  {
+    key: 'macd',
+    label: 'MACD',
+    description: 'Histograma e inversão de impulso direcional.',
+  },
+  {
+    key: 'bollinger',
+    label: 'Bandas de Bollinger',
+    description: 'Rejeição nas bandas inferior e superior.',
+  },
+  {
+    key: 'momentum',
+    label: 'Momentum / ADX',
+    description: 'Força real do movimento ou ADX em séries longas.',
+  },
+];
+
+export const DEFAULT_INDICATOR_CONFIG: IndicatorConfig = {
+  emaFast: 9,
+  emaSlow: 21,
+  emaMacro: 50,
+  rsiPeriod: 14,
+  rsiOversold: 35,
+  rsiOverbought: 65,
+  macdFast: 12,
+  macdSlow: 26,
+  macdSignal: 9,
+  bbPeriod: 20,
+  bbStdDev: 2.0,
+};
+
+export const DEFAULT_USER_PREFERENCES: UserPreferencesDoc = {
+  pairs: [...PAIR_LIST],
+  enabledIndicators: ['emaCross', 'emaMacro', 'rsi', 'macd', 'bollinger', 'momentum'],
+  signalMode: 'balanced',
+  indicatorConfig: { ...DEFAULT_INDICATOR_CONFIG },
+};
+
+export const SUBSCRIPTION_PRICE_MZN = 1200;
+export const TRIAL_DURATION_MINUTES = 40;
+
+export const TIMEFRAME_MS: Record<Timeframe, number> = {
+  M5: 5 * 60 * 1000,
+  M15: 15 * 60 * 1000,
+  H1: 60 * 60 * 1000,
+  H4: 4 * 60 * 60 * 1000,
+  D1: 24 * 60 * 60 * 1000,
+};
+
+export const TIMEFRAME_VOL_SCALE: Record<Timeframe, number> = {
+  M5: 0.29,
+  M15: 0.5,
+  H1: 1.0,
+  H4: 1.9,
+  D1: 3.4,
+};
+
+export const TIMEFRAMES: Timeframe[] = ['M5', 'M15', 'H1', 'H4', 'D1'];
+
+export const INITIAL_BALANCE = 100000;
+
+export const DEFAULT_RISK_CONFIG: RiskConfig = {
+  riskPerTradePct: 1.0,
+  maxDailyLossPct: 3.0,
+  maxDrawdownPct: 10.0,
+  maxOpenPositions: 5,
+  maxPositionsPerCurrency: 2,
+  maxSpreadPips: 2.5,
+  leverage: 100,
+  commissionPerLotUsd: 7.0,
+  slippagePips: 0.2,
+  autoBreakEvenEnabled: true,
+  autoBreakEvenR: 1.0,
+  trailingStopEnabled: true,
+  trailingStopAtrMult: 1.8,
+  closeOnOppositeSignal: false,
+};
+
+const NOW = Date.UTC(2026, 11, 19, 14, 0, 0);
+
+export const DEFAULT_STRATEGIES: StrategyConfig[] = [
+  {
+    id: 'strat-ema-adx',
+    name: 'Cruzamento EMA + Filtro ADX',
+    archetype: 'ema_adx',
+    description:
+      'Segue tendências confirmadas pelo cruzamento entre EMA rápida e lenta com força direcional medida pelo ADX e filtro de média longa.',
+    enabled: true,
+    timeframe: 'H1',
+    pairs: ['EUR/USD', 'GBP/USD', 'USD/JPY', 'EUR/JPY'],
+    riskMultiplier: 1.0,
+    createdAt: NOW - 86400000 * 30,
+    updatedAt: NOW - 86400000 * 2,
+    params: {
+      emaFast: 9,
+      emaSlow: 21,
+      emaFilter: 50,
+      rsiPeriod: 14,
+      rsiOversold: 30,
+      rsiOverbought: 70,
+      bbPeriod: 20,
+      bbStdDev: 2.0,
+      atrPeriod: 14,
+      atrStopMult: 1.6,
+      atrTakeMult: 3.0,
+      adxPeriod: 14,
+      adxMin: 18,
+      macdFast: 12,
+      macdSlow: 26,
+      macdSignal: 9,
+      breakoutLookback: 20,
+      useTrendFilter: true,
+      maxSpreadPips: 2.2,
+      sessions: ['Londres', 'Nova York', 'Tóquio', 'Sydney'],
+    },
+  },
+  {
+    id: 'strat-bb-rsi',
+    name: 'Reversão Bollinger + RSI',
+    archetype: 'bollinger_rsi',
+    description:
+      'Opera exaustão em mercados laterais quando o preço rejeita as Bandas de Bollinger com confirmação de sobrecompra ou sobrevenda no RSI.',
+    enabled: true,
+    timeframe: 'M15',
+    pairs: ['EUR/USD', 'USD/CHF', 'AUD/USD', 'USD/CAD'],
+    riskMultiplier: 0.8,
+    createdAt: NOW - 86400000 * 25,
+    updatedAt: NOW - 86400000 * 5,
+    params: {
+      emaFast: 10,
+      emaSlow: 26,
+      emaFilter: 100,
+      rsiPeriod: 14,
+      rsiOversold: 32,
+      rsiOverbought: 68,
+      bbPeriod: 20,
+      bbStdDev: 2.0,
+      atrPeriod: 14,
+      atrStopMult: 1.4,
+      atrTakeMult: 2.2,
+      adxPeriod: 14,
+      adxMin: 15,
+      macdFast: 12,
+      macdSlow: 26,
+      macdSignal: 9,
+      breakoutLookback: 20,
+      useTrendFilter: false,
+      maxSpreadPips: 2.0,
+      sessions: ['Sydney', 'Tóquio', 'Londres', 'Nova York'],
+    },
+  },
+  {
+    id: 'strat-breakout',
+    name: 'Rompimento de Sessão ATR',
+    archetype: 'session_breakout',
+    description:
+      'Captura explosões de volatilidade no rompimento da máxima/mínima recente durante as sessões de maior liquidez (Londres e Nova York).',
+    enabled: false,
+    timeframe: 'H1',
+    pairs: ['GBP/USD', 'EUR/JPY', 'USD/JPY'],
+    riskMultiplier: 1.1,
+    createdAt: NOW - 86400000 * 18,
+    updatedAt: NOW - 86400000 * 3,
+    params: {
+      emaFast: 12,
+      emaSlow: 26,
+      emaFilter: 50,
+      rsiPeriod: 14,
+      rsiOversold: 30,
+      rsiOverbought: 70,
+      bbPeriod: 20,
+      bbStdDev: 2.0,
+      atrPeriod: 14,
+      atrStopMult: 1.8,
+      atrTakeMult: 3.4,
+      adxPeriod: 14,
+      adxMin: 20,
+      macdFast: 12,
+      macdSlow: 26,
+      macdSignal: 9,
+      breakoutLookback: 18,
+      useTrendFilter: true,
+      maxSpreadPips: 2.5,
+      sessions: ['Londres', 'Nova York'],
+    },
+  },
+  {
+    id: 'strat-triple',
+    name: 'Confluência EMA + MACD + RSI',
+    archetype: 'triple_confluence',
+    description:
+      'Exige alinhamento simultâneo da tendência (EMA), impulso (histograma MACD) e zona favorável de momentum (RSI) antes de executar.',
+    enabled: true,
+    timeframe: 'H4',
+    pairs: ['EUR/USD', 'GBP/USD', 'AUD/USD', 'USD/CAD'],
+    riskMultiplier: 1.0,
+    createdAt: NOW - 86400000 * 12,
+    updatedAt: NOW - 86400000 * 1,
+    params: {
+      emaFast: 8,
+      emaSlow: 21,
+      emaFilter: 55,
+      rsiPeriod: 14,
+      rsiOversold: 35,
+      rsiOverbought: 65,
+      bbPeriod: 20,
+      bbStdDev: 2.0,
+      atrPeriod: 14,
+      atrStopMult: 1.7,
+      atrTakeMult: 3.2,
+      adxPeriod: 14,
+      adxMin: 16,
+      macdFast: 12,
+      macdSlow: 26,
+      macdSignal: 9,
+      breakoutLookback: 20,
+      useTrendFilter: true,
+      maxSpreadPips: 2.5,
+      sessions: ['Londres', 'Nova York', 'Tóquio', 'Sydney'],
+    },
+  },
+];
+
+export const STRATEGY_ARCHETYPE_LABELS: Record<StrategyConfig['archetype'], string> = {
+  ema_adx: 'Tendência (EMA + ADX)',
+  bollinger_rsi: 'Reversão à Média (Bollinger + RSI)',
+  session_breakout: 'Rompimento (Canal + ATR)',
+  triple_confluence: 'Confluência (EMA + MACD + RSI)',
+};
+
+export const ALL_SESSIONS = ['Sydney', 'Tóquio', 'Londres', 'Nova York'] as const;

@@ -1,0 +1,157 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Perfil do utilizador MesaFX com janela de teste grátis de 40 minutos e estado de assinatura.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "maxLength": 160
+        },
+        "displayName": {
+          "type": "string",
+          "maxLength": 80
+        },
+        "trialStartedAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "trialEndsAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "subscriptionStatus": {
+          "type": "string",
+          "enum": ["trial", "active", "expired"]
+        },
+        "subscriptionPlan": {
+          "type": "string",
+          "enum": ["trial_40m", "monthly_1200_mzn"]
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "uid",
+        "email",
+        "displayName",
+        "trialStartedAt",
+        "trialEndsAt",
+        "subscriptionStatus",
+        "subscriptionPlan",
+        "updatedAt"
+      ]
+    },
+    "UserPreferences": {
+      "title": "UserPreferences",
+      "description": "Pares de moedas, indicadores ativos, perfil do bot e parâmetros técnicos escolhidos pelo utilizador.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "pairs": {
+          "type": "array",
+          "description": "Lista de pares ativos no formato AAA/BBB (1 a 20 itens)."
+        },
+        "enabledIndicators": {
+          "type": "array",
+          "description": "Lista de indicadores ligados para cálculo dos sinais (1 a 6 itens)."
+        },
+        "signalMode": {
+          "type": "string",
+          "enum": ["balanced", "trend", "scalper"]
+        },
+        "indicatorConfig": {
+          "type": "object",
+          "description": "Períodos e limites personalizados dos indicadores técnicos."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "pairs",
+        "enabledIndicators",
+        "signalMode",
+        "indicatorConfig",
+        "updatedAt"
+      ]
+    },
+    "MpesaPayment": {
+      "title": "MpesaPayment",
+      "description": "Registo de pedido de pagamento M-Pesa de 1200 MT para ativação da assinatura MesaFX.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "reference": {
+          "type": "string",
+          "minLength": 4,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "phone": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 12,
+          "pattern": "^258(84|85)[0-9]{7}$"
+        },
+        "amountMzn": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["pending", "completed", "failed"]
+        },
+        "providerId": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "reference",
+        "phone",
+        "amountMzn",
+        "status",
+        "providerId",
+        "createdAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Perfil privado do utilizador com controlo de teste grátis de 40 minutos e assinatura."
+    },
+    "/users/{userId}/preferences/{prefId}": {
+      "schema": { "$ref": "#/entities/UserPreferences" },
+      "description": "Pares e indicadores personalizados do utilizador."
+    },
+    "/users/{userId}/payments/{paymentId}": {
+      "schema": { "$ref": "#/entities/MpesaPayment" },
+      "description": "Histórico de pedidos de pagamento M-Pesa (1200 MT)."
+    }
+  }
+}

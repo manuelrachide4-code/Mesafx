@@ -1,0 +1,6 @@
+{
+  "name": "MesaFX",
+  "description": "Bot de Forex com sinais de compra e venda via FastForex, gráficos técnicos, gestão de risco, backtest histórico e diário de operações.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
