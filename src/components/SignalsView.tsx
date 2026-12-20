@@ -259,13 +259,22 @@ export function SignalsView({
           <h2 className="font-display text-lg font-semibold text-[#e5ebf3]">
             {liveFeed.source === 'loading'
               ? 'A carregar dados da FastForex...'
+              : liveFeed.source === 'error'
+              ? 'Falha ao ligar à FastForex'
               : 'Configure FASTFOREX_API_KEY'}
           </h2>
-          {liveFeed.source !== 'loading' && (
-            <p className="text-sm text-[#8b9bb0] max-w-md mx-auto">
+          {liveFeed.source === 'unconfigured' && (
+            <p className="text-sm text-[#8b9bb0] max-w-md mx-auto leading-relaxed">
               Adicione <span className="font-mono text-[#e5ebf3]">FASTFOREX_API_KEY</span> em{' '}
-              <span className="text-[#e5ebf3] font-medium">Secrets</span> e clique em{' '}
+              <span className="text-[#e5ebf3] font-medium">Secrets</span> (ou{' '}
+              <span className="text-[#e5ebf3] font-medium">Vercel → Settings → Environment Variables</span>{' '}
+              seguido de Redeploy) e clique em{' '}
               <span className="text-[#e5ebf3] font-medium">Atualizar</span>.
+            </p>
+          )}
+          {liveFeed.source === 'error' && (
+            <p className="text-sm text-[#fca5a5] max-w-md mx-auto leading-relaxed">
+              {liveFeed.message || 'Erro de comunicação com o servidor de cotações.'}
             </p>
           )}
           <div className="pt-2">

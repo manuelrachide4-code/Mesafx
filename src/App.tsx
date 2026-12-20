@@ -157,6 +157,33 @@ export default function App() {
     void testFirestoreConnection();
   }, []);
 
+  const loadAccountData = useCallback((user: User) => {
+    setAuthReady(false);
+    setProfileError(null);
+    Promise.all([ensureUserProfile(user), loadUserPreferences(user.uid)])
+      .then(([prof, prefs]) => {
+        setProfile(prof);
+        setUserPrefs(prefs);
+        if (prefs.pairs.length > 0) {
+          setSelectedPair((cur) => (prefs.pairs.includes(cur) ? cur : prefs.pairs[0]));
+        }
+        setAuthReady(true);
+      })
+      .catch((err: unknown) => {
+        const raw = err instanceof Error ? err.message : '';
+        if (raw.toLowerCase().includes('permission')) {
+          setProfileError(
+            'Acesso negado ao criar o perfil no Firestore. Verifique se a data e hora do seu dispositivo estão em modo automático e tente novamente.'
+          );
+        } else if (raw.toLowerCase().includes('offline')) {
+          setProfileError('Sem ligação à base de dados. Verifique a internet e tente novamente.');
+        } else {
+          setProfileError('Não foi possível carregar o seu perfil. Tente novamente.');
+        }
+        setAuthReady(true);
+      });
+  }, []);
+
   // Auth listener
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (user) => {
@@ -170,25 +197,10 @@ export default function App() {
         setAuthReady(true);
         return;
       }
-
-      setAuthReady(false);
-      setProfileError(null);
-      Promise.all([ensureUserProfile(user), loadUserPreferences(user.uid)])
-        .then(([prof, prefs]) => {
-          setProfile(prof);
-          setUserPrefs(prefs);
-          if (prefs.pairs.length > 0) {
-            setSelectedPair((cur) => (prefs.pairs.includes(cur) ? cur : prefs.pairs[0]));
-          }
-          setAuthReady(true);
-        })
-        .catch(() => {
-          setProfileError('Não foi possível carregar o seu perfil. Tente novamente.');
-          setAuthReady(true);
-        });
+      loadAccountData(user);
     });
     return () => unsub();
-  }, []);
+  }, [loadAccountData]);
 
   // Live 1-second timer for 40-minute free trial countdown
   useEffect(() => {
@@ -652,6 +664,17 @@ export default function App() {
         }
 
         const resp = await fetch(`/api/forex/quotes?pairs=${qs}`);
+        const contentType = resp.headers.get('content-type') || '';
+        if (!contentType.includes('application/json')) {
+          setLiveQuotes({});
+          setLiveFeed({
+            source: 'error',
+            configured: false,
+            updatedAt: Date.now(),
+            message: `Resposta inválida da API (/api/forex/quotes · HTTP ${resp.status}).`,
+          });
+          return;
+        }
         const data = (await resp.json()) as {
           source: 'fastforex' | 'unconfigured' | 'error';
           configured: boolean;
@@ -700,6 +723,7 @@ export default function App() {
           source: 'error',
           configured: false,
           updatedAt: Date.now(),
+          message: 'Sem ligação ao servidor /api/forex/quotes.',
         });
       }
     },
@@ -1045,16 +1069,25 @@ export default function App() {
       <div className="min-h-screen bg-[#0b0f14] text-[#e5ebf3] flex items-center justify-center p-6">
         <div className="max-w-sm w-full bg-[#11161e] border border-[#202a38] rounded-md p-6 text-center space-y-4">
           <h2 className="font-display text-lg font-semibold">Erro ao carregar conta</h2>
-          <p className="text-xs text-[#8b9bb0]">
+          <p className="text-xs text-[#8b9bb0] leading-relaxed">
             {profileError ?? 'Tente sair e entrar novamente.'}
           </p>
-          <button
-            type="button"
-            onClick={() => void handleSignOut()}
-            className="w-full py-2.5 bg-[#3b82f6] hover:bg-[#2563eb] text-white text-xs font-semibold rounded-md cursor-pointer"
-          >
-            Voltar ao login
-          </button>
+          <div className="flex flex-col gap-2">
+            <button
+              type="button"
+              onClick={() => loadAccountData(authUser)}
+              className="w-full py-2.5 bg-[#3b82f6] hover:bg-[#2563eb] text-white text-xs font-semibold rounded-md cursor-pointer"
+            >
+              Tentar novamente
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSignOut()}
+              className="w-full py-2.5 bg-[#161d27] hover:bg-[#1e2736] border border-[#2a384c] text-[#e5ebf3] text-xs font-semibold rounded-md cursor-pointer"
+            >
+              Voltar ao login
+            </button>
+          </div>
         </div>
       </div>
     );

@@ -15,6 +15,26 @@ function mapAuthError(err: unknown): string {
     typeof err === 'object' && err !== null && 'code' in err
       ? String((err as { code: unknown }).code)
       : '';
+  const host = typeof window !== 'undefined' ? window.location.hostname : '';
+
+  if (code.includes('unauthorized-domain')) {
+    return `O domínio "${host}" ainda não está autorizado no Firebase. Adicione-o em Firebase Console → Authentication → Settings → Authorized domains.`;
+  }
+  if (code.includes('popup-blocked')) {
+    return 'O navegador bloqueou a janela do Google. Permita pop-ups para este site e tente novamente.';
+  }
+  if (code.includes('popup-closed-by-user') || code.includes('cancelled-popup-request')) {
+    return 'Janela de login com Google fechada antes de concluir.';
+  }
+  if (code.includes('account-exists-with-different-credential')) {
+    return 'Este email já está associado a outro método de login.';
+  }
+  if (code.includes('network-request-failed')) {
+    return 'Falha de ligação ao Firebase. Verifique a sua internet e tente novamente.';
+  }
+  if (code.includes('user-disabled')) {
+    return 'Esta conta foi desativada.';
+  }
   if (code.includes('invalid-credential') || code.includes('wrong-password')) {
     return 'Email ou palavra-passe incorretos.';
   }
@@ -31,15 +51,14 @@ function mapAuthError(err: unknown): string {
     return 'Formato de email inválido.';
   }
   if (code.includes('operation-not-allowed')) {
-    return 'Ative Email/Password em Firebase Console → Authentication → Sign-in method, ou entre com Google.';
-  }
-  if (code.includes('popup-closed-by-user')) {
-    return 'Login com Google cancelado.';
+    return 'Método desativado no Firebase. Ative Email/Password ou Google em Firebase Console → Authentication → Sign-in method.';
   }
   if (code.includes('too-many-requests')) {
     return 'Muitas tentativas. Aguarde alguns instantes e tente novamente.';
   }
-  return 'Não foi possível autenticar. Verifique os dados e tente novamente.';
+  return code
+    ? `Não foi possível autenticar (${code}).`
+    : 'Não foi possível autenticar. Verifique os dados e tente novamente.';
 }
 
 export function AuthView() {

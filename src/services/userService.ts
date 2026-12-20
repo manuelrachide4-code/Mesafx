@@ -39,6 +39,29 @@ function toMillis(value: unknown, fallback: number): number {
   return fallback;
 }
 
+async function fetchServerNowMs(): Promise<number> {
+  try {
+    const resp = await fetch('/api/server-time', {
+      method: 'GET',
+      cache: 'no-store',
+    });
+    if (resp.ok) {
+      const body = (await resp.json()) as { nowMs?: unknown };
+      if (typeof body.nowMs === 'number' && Number.isFinite(body.nowMs)) {
+        return body.nowMs;
+      }
+    }
+    const dateHeader = resp.headers.get('date');
+    if (dateHeader) {
+      const parsed = Date.parse(dateHeader);
+      if (Number.isFinite(parsed)) return parsed;
+    }
+  } catch {
+    // Fallback to device clock when offline
+  }
+  return Date.now();
+}
+
 export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
   const path = `users/${user.uid}`;
   const ref = doc(db, 'users', user.uid);
@@ -79,7 +102,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
       };
     }
 
-    const nowMs = Date.now();
+    const nowMs = await fetchServerNowMs();
     const trialEndsMs = nowMs + TRIAL_DURATION_MINUTES * 60 * 1000;
     const displayName = (user.displayName || user.email?.split('@')[0] || 'Trader')
       .trim()

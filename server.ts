@@ -269,6 +269,11 @@ app.use((req, res, next) => {
   smallJsonParser(req, res, next);
 });
 
+app.get('/api/server-time', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ nowMs: Date.now() });
+});
+
 app.get('/api/forex/status', (_req: Request, res: Response) => {
   res.json({
     provider: 'FastForex',

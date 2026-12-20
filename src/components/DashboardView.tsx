@@ -440,7 +440,9 @@ export function DashboardView({
             <span>
               {liveFeed.source === 'loading'
                 ? 'A carregar gráfico FastForex...'
-                : 'Configure FASTFOREX_API_KEY em Secrets para ver o gráfico real.'}
+                : liveFeed.source === 'error'
+                ? liveFeed.message || 'Falha ao ligar à FastForex.'
+                : 'Configure FASTFOREX_API_KEY em Secrets ou Vercel Environment Variables para ver o gráfico real.'}
             </span>
           </div>
         )}

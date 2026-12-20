@@ -345,7 +345,9 @@ export function BacktestView({
           <div className="text-sm text-[#e5ebf3] font-medium">
             {liveFeed.source === 'loading'
               ? 'Carregando histórico FastForex...'
-              : 'Configure FASTFOREX_API_KEY em Secrets para executar backtests.'}
+              : liveFeed.source === 'error'
+              ? liveFeed.message || 'Falha ao ligar à FastForex.'
+              : 'Configure FASTFOREX_API_KEY em Secrets ou Vercel Environment Variables para executar backtests.'}
           </div>
           {liveFeed.source !== 'loading' && (
             <button
