@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { GoogleGenAI } from '@google/genai';
 import dotenv from 'dotenv';
 import express from 'express';
@@ -5,6 +6,23 @@ import type { NextFunction, Request, Response } from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import {
+  DERIV_API_BASE,
+  DERIV_AUTHORIZE_URL,
+  DERIV_OAUTH_SCOPE,
+  DERIV_SESSION_COOKIE,
+  DERIV_STATE_COOKIE,
+  DERIV_TOKEN_URL,
+  consumeDerivOAuthState,
+  createDerivOAuthStart,
+  deleteDerivSession,
+  getDerivRedirectUri,
+  getDerivSessionToken,
+  isAllowedDerivOrigin,
+  parseCookies,
+  renderDerivCallbackHtml,
+  saveDerivSession,
+} from './server/derivOAuth.ts';
 
 dotenv.config();
 
@@ -260,6 +278,7 @@ async function fetchPairSeries(
 
 const app = express();
 app.disable('x-powered-by');
+app.set('trust proxy', 1);
 const smallJsonParser = express.json({ limit: '64kb' });
 app.use((req, res, next) => {
   if (req.path === '/api/ai/analyze-chart') {
@@ -269,9 +288,292 @@ app.use((req, res, next) => {
   smallJsonParser(req, res, next);
 });
 
+const DERIV_ACCOUNT_ID_REGEX = /^[a-zA-Z0-9_\-]{3,40}$/;
+
+function getDerivClientId(): string {
+  return (process.env['DERIV_CLIENT_ID'] || '').trim();
+}
+
+function getDerivClientSecret(): string {
+  return (process.env['DERIV_CLIENT_SECRET'] || '').trim();
+}
+
+function derivCookieBase() {
+  return {
+    httpOnly: true,
+    secure: true,
+    sameSite: 'none' as const,
+  };
+}
+
 app.get('/api/server-time', (_req: Request, res: Response) => {
   res.setHeader('Cache-Control', 'no-store');
   res.json({ nowMs: Date.now() });
+});
+
+app.get('/api/deriv/config', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    oauthConfigured: getDerivClientId().length > 0,
+    redirectUri: getDerivRedirectUri(),
+    scope: DERIV_OAUTH_SCOPE,
+  });
+});
+
+app.get('/api/deriv/status', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const cookies = parseCookies(req.headers.cookie);
+  const sessionToken = getDerivSessionToken(cookies[DERIV_SESSION_COOKIE]);
+  res.json({ connected: Boolean(sessionToken) });
+});
+
+app.get('/api/deriv/oauth/url', (_req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const clientId = getDerivClientId();
+  if (!clientId) {
+    res.status(503).json({
+      error: 'DERIV_CLIENT_ID não configurado em Secrets / Vercel Environment Variables.',
+    });
+    return;
+  }
+
+  const { state, nonce, codeChallenge } = createDerivOAuthStart();
+  const redirectUri = getDerivRedirectUri();
+  const authUrl = new URL(DERIV_AUTHORIZE_URL);
+  authUrl.searchParams.set('response_type', 'code');
+  authUrl.searchParams.set('client_id', clientId);
+  authUrl.searchParams.set('redirect_uri', redirectUri);
+  authUrl.searchParams.set('scope', DERIV_OAUTH_SCOPE);
+  authUrl.searchParams.set('state', state);
+  authUrl.searchParams.set('code_challenge', codeChallenge);
+  authUrl.searchParams.set('code_challenge_method', 'S256');
+
+  res.cookie(DERIV_STATE_COOKIE, nonce, {
+    ...derivCookieBase(),
+    path: '/auth/deriv/callback',
+    maxAge: 10 * 60 * 1000,
+  });
+
+  res.json({ url: authUrl.toString() });
+});
+
+app.get(['/auth/deriv/callback', '/auth/deriv/callback/'], async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const cookies = parseCookies(req.headers.cookie);
+  const cookieNonce = cookies[DERIV_STATE_COOKIE];
+
+  res.clearCookie(DERIV_STATE_COOKIE, {
+    ...derivCookieBase(),
+    path: '/auth/deriv/callback',
+  });
+
+  const oauthError = typeof req.query.error === 'string' ? req.query.error : '';
+  const oauthErrorDesc =
+    typeof req.query.error_description === 'string' ? req.query.error_description : '';
+  if (oauthError) {
+    res
+      .status(400)
+      .type('html')
+      .send(
+        renderDerivCallbackHtml(
+          false,
+          oauthErrorDesc || `Autorização recusada pela Deriv (${oauthError}).`
+        )
+      );
+    return;
+  }
+
+  const code = typeof req.query.code === 'string' ? req.query.code.trim() : '';
+  const state = typeof req.query.state === 'string' ? req.query.state.trim() : '';
+  const codeVerifier = consumeDerivOAuthState(state, cookieNonce);
+  if (!code || !codeVerifier) {
+    res
+      .status(400)
+      .type('html')
+      .send(
+        renderDerivCallbackHtml(false, 'Sessão OAuth inválida ou expirada. Tente novamente.')
+      );
+    return;
+  }
+
+  const clientId = getDerivClientId();
+  if (!clientId) {
+    res
+      .status(500)
+      .type('html')
+      .send(renderDerivCallbackHtml(false, 'DERIV_CLIENT_ID não configurado no servidor.'));
+    return;
+  }
+
+  const form = new URLSearchParams({
+    grant_type: 'authorization_code',
+    code,
+    client_id: clientId,
+    redirect_uri: getDerivRedirectUri(),
+    code_verifier: codeVerifier,
+  });
+  const clientSecret = getDerivClientSecret();
+  if (clientSecret) {
+    form.set('client_secret', clientSecret);
+  }
+
+  try {
+    const tokenResp = await fetch(DERIV_TOKEN_URL, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/x-www-form-urlencoded',
+        Accept: 'application/json',
+      },
+      body: form.toString(),
+      signal: AbortSignal.timeout(15000),
+    });
+
+    const tokenRaw = await tokenResp.text();
+    let tokenJson: Record<string, unknown> = {};
+    try {
+      tokenJson = JSON.parse(tokenRaw) as Record<string, unknown>;
+    } catch {
+      tokenJson = {};
+    }
+
+    if (!tokenResp.ok || typeof tokenJson.access_token !== 'string' || !tokenJson.access_token) {
+      const reason =
+        typeof tokenJson.error_description === 'string'
+          ? tokenJson.error_description
+          : typeof tokenJson.error === 'string'
+          ? tokenJson.error
+          : `HTTP ${tokenResp.status}`;
+      res
+        .status(400)
+        .type('html')
+        .send(renderDerivCallbackHtml(false, `Falha ao obter token da Deriv: ${reason}`));
+      return;
+    }
+
+    const sessionId = crypto.randomBytes(32).toString('hex');
+    saveDerivSession(sessionId, tokenJson.access_token);
+
+    res.cookie(DERIV_SESSION_COOKIE, sessionId, {
+      ...derivCookieBase(),
+      path: '/',
+      maxAge: 24 * 60 * 60 * 1000,
+    });
+
+    res.status(200).type('html').send(renderDerivCallbackHtml(true));
+  } catch {
+    res
+      .status(500)
+      .type('html')
+      .send(renderDerivCallbackHtml(false, 'Erro ao comunicar com auth.deriv.com.'));
+  }
+});
+
+app.get('/api/deriv/accounts', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const cookies = parseCookies(req.headers.cookie);
+  const accessToken = getDerivSessionToken(cookies[DERIV_SESSION_COOKIE]);
+  if (!accessToken) {
+    res.status(401).json({ error: 'Sessão Deriv expirada. Clique em Entrar com Deriv.' });
+    return;
+  }
+
+  try {
+    const resp = await fetch(`${DERIV_API_BASE}/trading/v1/options/accounts`, {
+      method: 'GET',
+      headers: {
+        Authorization: `Bearer ${accessToken}`,
+        Accept: 'application/json',
+      },
+      signal: AbortSignal.timeout(15000),
+    });
+    const raw = await resp.text();
+    let json: unknown = null;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    if (!resp.ok) {
+      if (resp.status === 401) {
+        deleteDerivSession(cookies[DERIV_SESSION_COOKIE]);
+        res.clearCookie(DERIV_SESSION_COOKIE, { ...derivCookieBase(), path: '/' });
+      }
+      res.status(resp.status >= 400 && resp.status < 600 ? resp.status : 500).json(
+        json && typeof json === 'object' ? json : { error: `Erro Deriv (HTTP ${resp.status}).` }
+      );
+      return;
+    }
+    res.json(json ?? { data: [] });
+  } catch {
+    res.status(500).json({ error: 'Falha ao consultar contas na Deriv.' });
+  }
+});
+
+app.post('/api/deriv/accounts/:accountId/otp', async (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!isAllowedDerivOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Origem não autorizada.' });
+    return;
+  }
+
+  const accountId = typeof req.params.accountId === 'string' ? req.params.accountId.trim() : '';
+  if (!DERIV_ACCOUNT_ID_REGEX.test(accountId)) {
+    res.status(400).json({ error: 'Identificador de conta Deriv inválido.' });
+    return;
+  }
+
+  const cookies = parseCookies(req.headers.cookie);
+  const accessToken = getDerivSessionToken(cookies[DERIV_SESSION_COOKIE]);
+  if (!accessToken) {
+    res.status(401).json({ error: 'Sessão Deriv expirada. Entre novamente com a Deriv.' });
+    return;
+  }
+
+  try {
+    const resp = await fetch(
+      `${DERIV_API_BASE}/trading/v1/options/accounts/${encodeURIComponent(accountId)}/otp`,
+      {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${accessToken}`,
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        signal: AbortSignal.timeout(15000),
+      }
+    );
+    const raw = await resp.text();
+    let json: unknown = null;
+    try {
+      json = JSON.parse(raw);
+    } catch {
+      json = null;
+    }
+    if (!resp.ok) {
+      res.status(resp.status >= 400 && resp.status < 600 ? resp.status : 500).json(
+        json && typeof json === 'object' ? json : { error: `Erro OTP Deriv (HTTP ${resp.status}).` }
+      );
+      return;
+    }
+    res.json(json ?? {});
+  } catch {
+    res.status(500).json({ error: 'Falha ao obter OTP WebSocket da Deriv.' });
+  }
+});
+
+app.post('/api/deriv/logout', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  if (!isAllowedDerivOrigin(req.headers.origin)) {
+    res.status(403).json({ error: 'Origem não autorizada.' });
+    return;
+  }
+  const cookies = parseCookies(req.headers.cookie);
+  deleteDerivSession(cookies[DERIV_SESSION_COOKIE]);
+  res.clearCookie(DERIV_SESSION_COOKIE, {
+    ...derivCookieBase(),
+    path: '/',
+  });
+  res.json({ ok: true });
 });
 
 app.get('/api/forex/status', (_req: Request, res: Response) => {

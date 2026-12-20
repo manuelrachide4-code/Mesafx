@@ -2,26 +2,28 @@ import { useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
   Ban,
+  Calendar,
   CheckCircle2,
   Clock,
   CreditCard,
   RefreshCw,
-  RotateCcw,
   Search,
   Shield,
   Users,
+  X,
 } from 'lucide-react';
 import {
   ADMIN_EMAIL,
   adminActivateUserPlan,
+  adminActivateWeeklyPlan,
   adminConfirmPaymentAndActivate,
   adminExpireUser,
+  adminGrantMinutes,
   adminRejectPayment,
-  adminResetTrial,
   listAllPayments,
   listAllUsers,
 } from '../services/adminService';
-import { AdminPaymentRow, AdminUserRow } from '../types/forex';
+import { AdminPaymentRow, AdminUserRow, SubscriptionPlan } from '../types/forex';
 
 interface AdminViewProps {
   currentUserEmail: string;
@@ -46,19 +48,49 @@ function formatDateTime(ms: number): string {
   }
 }
 
-function formatTrialRemaining(row: AdminUserRow, nowMs: number): string {
-  if (row.subscriptionStatus === 'active') return 'Acesso ativo';
+function formatPlanLabel(plan: SubscriptionPlan): string {
+  if (plan === 'monthly_1200_mzn') return 'Mensal (30d)';
+  if (plan === 'weekly') return 'Semanal (7d)';
+  if (plan === 'custom_minutes') return 'Minutos';
+  return 'Teste 40m';
+}
+
+function hasPaidExpiry(row: AdminUserRow): boolean {
+  return (
+    row.subscriptionStatus === 'active' &&
+    row.trialEndsAtMs > row.trialStartedAtMs + 60 * 60 * 1000
+  );
+}
+
+function formatRemaining(row: AdminUserRow, nowMs: number): string {
+  if (row.subscriptionStatus === 'expired') return 'Expirado';
+  if (row.subscriptionStatus === 'active' && !hasPaidExpiry(row)) {
+    return 'Ativo';
+  }
   const diff = row.trialEndsAtMs - nowMs;
-  if (row.subscriptionStatus === 'expired' || diff <= 0) return 'Expirado';
+  if (diff <= 0) return 'Expirado';
   const totalSec = Math.floor(diff / 1000);
-  const m = Math.floor(totalSec / 60);
+  const days = Math.floor(totalSec / 86400);
+  if (days >= 1) {
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    return `${days}d ${hours}h rest.`;
+  }
+  const hours = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
+  if (hours >= 1) {
+    return `${String(hours).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} rest.`;
+  }
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')} rest.`;
 }
 
 function getEffectiveStatus(row: AdminUserRow, nowMs: number): AdminUserRow['subscriptionStatus'] {
-  if (row.subscriptionStatus === 'active') return 'active';
-  if (row.subscriptionStatus === 'expired' || row.trialEndsAtMs <= nowMs) return 'expired';
+  if (row.subscriptionStatus === 'expired') return 'expired';
+  if (row.subscriptionStatus === 'active') {
+    if (hasPaidExpiry(row) && row.trialEndsAtMs <= nowMs) return 'expired';
+    return 'active';
+  }
+  if (row.trialEndsAtMs <= nowMs) return 'expired';
   return 'trial';
 }
 
@@ -76,6 +108,9 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
   const [paymentSearch, setPaymentSearch] = useState('');
   const [paymentFilter, setPaymentFilter] = useState<PaymentFilter>('all');
   const [nowMs, setNowMs] = useState(() => Date.now());
+  const [minutesTarget, setMinutesTarget] = useState<AdminUserRow | null>(null);
+  const [customMinutes, setCustomMinutes] = useState('40');
+  const [extendCurrent, setExtendCurrent] = useState(false);
 
   useEffect(() => {
     const t = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -191,11 +226,11 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
     }
   };
 
-  const handleActivate = (u: AdminUserRow) =>
+  const handleActivateMonthly = (u: AdminUserRow) =>
     void runAction(
-      `act-${u.uid}`,
+      `mon-${u.uid}`,
       async () => {
-        await adminActivateUserPlan(u.uid);
+        const endsMs = await adminActivateUserPlan(u.uid);
         setUsers((prev) =>
           prev.map((row) =>
             row.uid === u.uid
@@ -203,28 +238,6 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
                   ...row,
                   subscriptionStatus: 'active',
                   subscriptionPlan: 'monthly_1200_mzn',
-                  updatedAtMs: Date.now(),
-                }
-              : row
-          )
-        );
-      },
-      `Plano mensal de ${u.email || u.displayName} ativado.`
-    );
-
-  const handleResetTrial = (u: AdminUserRow) =>
-    void runAction(
-      `tri-${u.uid}`,
-      async () => {
-        const endsMs = await adminResetTrial(u.uid);
-        setUsers((prev) =>
-          prev.map((row) =>
-            row.uid === u.uid
-              ? {
-                  ...row,
-                  subscriptionStatus: 'trial',
-                  subscriptionPlan: 'trial_40m',
-                  trialStartedAtMs: Date.now(),
                   trialEndsAtMs: endsMs,
                   updatedAtMs: Date.now(),
                 }
@@ -232,8 +245,55 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
           )
         );
       },
-      `Novo teste de 40 min liberado para ${u.email || u.displayName}.`
+      `Plano mensal (30 dias) de ${u.email || u.displayName} ativado.`
     );
+
+  const handleActivateWeekly = (u: AdminUserRow) =>
+    void runAction(
+      `wek-${u.uid}`,
+      async () => {
+        const endsMs = await adminActivateWeeklyPlan(u.uid);
+        setUsers((prev) =>
+          prev.map((row) =>
+            row.uid === u.uid
+              ? {
+                  ...row,
+                  subscriptionStatus: 'active',
+                  subscriptionPlan: 'weekly',
+                  trialEndsAtMs: endsMs,
+                  updatedAtMs: Date.now(),
+                }
+              : row
+          )
+        );
+      },
+      `Plano semanal (7 dias) de ${u.email || u.displayName} ativado.`
+    );
+
+  const handleApplyMinutes = (u: AdminUserRow, mins: number, extend: boolean) => {
+    const safeMins = Math.max(1, Math.min(43200, Math.round(mins)));
+    void runAction(
+      `min-${u.uid}`,
+      async () => {
+        const endsMs = await adminGrantMinutes(u.uid, safeMins, u.trialEndsAtMs, extend);
+        setUsers((prev) =>
+          prev.map((row) =>
+            row.uid === u.uid
+              ? {
+                  ...row,
+                  subscriptionStatus: 'trial',
+                  subscriptionPlan: safeMins === 40 && !extend ? 'trial_40m' : 'custom_minutes',
+                  trialEndsAtMs: endsMs,
+                  updatedAtMs: Date.now(),
+                }
+              : row
+          )
+        );
+        setMinutesTarget(null);
+      },
+      `${extend ? 'Adicionados' : 'Definidos'} ${safeMins} min para ${u.email || u.displayName}.`
+    );
+  };
 
   const handleExpire = (u: AdminUserRow) =>
     void runAction(
@@ -259,7 +319,7 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
     void runAction(
       `ok-${p.id}`,
       async () => {
-        await adminConfirmPaymentAndActivate(p.ownerId, p.id);
+        const endsMs = await adminConfirmPaymentAndActivate(p.ownerId, p.id);
         setPayments((prev) =>
           prev.map((row) =>
             row.id === p.id && row.ownerId === p.ownerId
@@ -274,13 +334,14 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
                   ...row,
                   subscriptionStatus: 'active',
                   subscriptionPlan: 'monthly_1200_mzn',
+                  trialEndsAtMs: endsMs,
                   updatedAtMs: Date.now(),
                 }
               : row
           )
         );
       },
-      `Pagamento ${p.reference} confirmado e conta ativada.`
+      `Pagamento ${p.reference} confirmado (30 dias ativados).`
     );
 
   const handleRejectPayment = (p: AdminPaymentRow) =>
@@ -393,7 +454,7 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
           <div className="font-mono tabular-nums text-2xl font-semibold text-[#e5ebf3] mt-2">
             {metrics.active}
           </div>
-          <div className="text-[11px] text-[#73849b] mt-1">1.200 MT/mês</div>
+          <div className="text-[11px] text-[#73849b] mt-1">Mensal / Semanal</div>
         </div>
 
         <div className="bg-[#11161e] border border-[#202a38] rounded-md p-4">
@@ -542,37 +603,49 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
                           </span>
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-[#cbd5e1]">
-                          {u.subscriptionPlan === 'monthly_1200_mzn'
-                            ? 'Mensal 1.200 MT'
-                            : 'Teste 40m'}
+                          {formatPlanLabel(u.subscriptionPlan)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-[#8b9bb0]">
-                          {formatTrialRemaining(u, nowMs)}
+                          {formatRemaining(u, nowMs)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap font-mono tabular-nums text-[#73849b]">
                           {formatDateTime(u.trialStartedAtMs)}
                         </td>
                         <td className="py-3 px-4 whitespace-nowrap text-right">
                           <div className="inline-flex items-center gap-1.5">
-                            {u.subscriptionStatus !== 'active' && (
-                              <button
-                                type="button"
-                                disabled={busyId !== null}
-                                onClick={() => handleActivate(u)}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#10261b] hover:bg-[#163827] border border-[#1f5c3a] text-[#86efac] rounded-md disabled:opacity-50 cursor-pointer"
-                              >
-                                <CheckCircle2 className="w-3 h-3" />
-                                <span>Ativar</span>
-                              </button>
-                            )}
                             <button
                               type="button"
                               disabled={busyId !== null}
-                              onClick={() => handleResetTrial(u)}
-                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-[#161d27] hover:bg-[#1e2736] border border-[#2a384c] text-[#93c5fd] rounded-md disabled:opacity-50 cursor-pointer"
+                              onClick={() => handleActivateMonthly(u)}
+                              title="Ativar 30 dias (Mensal)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#10261b] hover:bg-[#163827] border border-[#1f5c3a] text-[#86efac] rounded-md disabled:opacity-50 cursor-pointer"
                             >
-                              <RotateCcw className="w-3 h-3" />
-                              <span>+40m</span>
+                              <CheckCircle2 className="w-3 h-3" />
+                              <span>Mensal</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() => handleActivateWeekly(u)}
+                              title="Ativar 7 dias (Semanal)"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-semibold bg-[#132238] hover:bg-[#1a2e4a] border border-[#2a4a73] text-[#93c5fd] rounded-md disabled:opacity-50 cursor-pointer"
+                            >
+                              <Calendar className="w-3 h-3" />
+                              <span>Semanal</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={busyId !== null}
+                              onClick={() => {
+                                setMinutesTarget(u);
+                                setCustomMinutes('40');
+                                setExtendCurrent(u.trialEndsAtMs > nowMs && st !== 'expired');
+                              }}
+                              title="Definir ou somar minutos"
+                              className="inline-flex items-center gap-1 px-2.5 py-1.5 text-[11px] font-medium bg-[#161d27] hover:bg-[#1e2736] border border-[#2a384c] text-[#e5ebf3] rounded-md disabled:opacity-50 cursor-pointer"
+                            >
+                              <Clock className="w-3 h-3" />
+                              <span>Minutos</span>
                             </button>
                             {!isSelfAdmin && u.subscriptionStatus !== 'expired' && (
                               <button
@@ -736,6 +809,115 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
                   })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* Custom Minutes Modal */}
+      {minutesTarget && (
+        <div
+          className="fixed inset-0 z-50 bg-black/70 backdrop-blur-xs flex items-center justify-center p-4"
+          role="dialog"
+          aria-modal="true"
+          aria-label="Atualizar tempo em minutos"
+        >
+          <div className="w-full max-w-sm bg-[#11161e] border border-[#293546] rounded-md p-5 space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#e5ebf3]">
+                  Atualizar tempo (minutos)
+                </h3>
+                <p className="text-xs text-[#8b9bb0] mt-0.5 truncate max-w-[260px]">
+                  {minutesTarget.email || minutesTarget.displayName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setMinutesTarget(null)}
+                aria-label="Fechar"
+                className="p-1 text-[#8b9bb0] hover:text-[#e5ebf3] cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-4 gap-2">
+              {[15, 40, 60, 120].map((m) => (
+                <button
+                  key={m}
+                  type="button"
+                  onClick={() => setCustomMinutes(String(m))}
+                  className={`py-2 text-xs font-mono font-semibold rounded-md border cursor-pointer transition-colors ${
+                    Number(customMinutes) === m
+                      ? 'bg-[#1a2940] border-[#3b82f6] text-[#e5ebf3]'
+                      : 'bg-[#0b0f14] border-[#202a38] text-[#8b9bb0] hover:text-[#e5ebf3]'
+                  }`}
+                >
+                  {m}m
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label htmlFor="admin-custom-minutes" className="block text-xs text-[#cbd5e1] mb-1.5">
+                Quantidade de minutos (1 a 43200)
+              </label>
+              <input
+                id="admin-custom-minutes"
+                type="number"
+                min={1}
+                max={43200}
+                value={customMinutes}
+                onChange={(e) => setCustomMinutes(e.target.value)}
+                className="w-full h-10 bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md px-3 font-mono text-sm text-[#e5ebf3]"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-[#cbd5e1] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={extendCurrent}
+                onChange={(e) => setExtendCurrent(e.target.checked)}
+                className="accent-[#3b82f6]"
+              />
+              <span>Somar ao tempo restante atual</span>
+            </label>
+
+            <div className="grid grid-cols-2 gap-2 pt-1">
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => {
+                  handleActivateWeekly(minutesTarget);
+                  setMinutesTarget(null);
+                }}
+                className="h-9 text-xs font-semibold bg-[#132238] hover:bg-[#1a2e4a] border border-[#2a4a73] text-[#93c5fd] rounded-md cursor-pointer"
+              >
+                Semanal (7d)
+              </button>
+              <button
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => {
+                  handleActivateMonthly(minutesTarget);
+                  setMinutesTarget(null);
+                }}
+                className="h-9 text-xs font-semibold bg-[#10261b] hover:bg-[#163827] border border-[#1f5c3a] text-[#86efac] rounded-md cursor-pointer"
+              >
+                Mensal (30d)
+              </button>
+            </div>
+
+            <button
+              type="button"
+              disabled={busyId !== null || !(Number(customMinutes) >= 1)}
+              onClick={() =>
+                handleApplyMinutes(minutesTarget, Number(customMinutes) || 40, extendCurrent)
+              }
+              className="w-full h-10 text-xs font-semibold bg-[#3b82f6] hover:bg-[#2563eb] disabled:opacity-50 text-white rounded-md cursor-pointer"
+            >
+              Aplicar {Math.max(1, Math.min(43200, Math.round(Number(customMinutes) || 40)))} min
+            </button>
           </div>
         </div>
       )}

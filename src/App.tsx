@@ -64,6 +64,7 @@ import { BacktestView } from './components/BacktestView';
 import { RiskView } from './components/RiskView';
 import { HistoryView } from './components/HistoryView';
 import { AdminView } from './components/AdminView';
+import { DerivBotView } from './components/DerivBotView';
 
 function playSignalTone(side: 'BUY' | 'SELL') {
   try {
@@ -202,9 +203,9 @@ export default function App() {
     return () => unsub();
   }, [loadAccountData]);
 
-  // Live 1-second timer for 40-minute free trial countdown
+  // Live 1-second timer for trial and time-limited paid plans
   useEffect(() => {
-    if (!profile || profile.subscriptionStatus === 'active') return;
+    if (!profile) return;
     const timer = window.setInterval(() => {
       setNowMs(Date.now());
     }, 1000);
@@ -213,23 +214,29 @@ export default function App() {
 
   const isAdminUser = isAdminEmail(authUser?.email);
 
+  const hasPaidExpiry = Boolean(
+    profile &&
+      profile.subscriptionStatus === 'active' &&
+      profile.trialEndsAtMs > profile.trialStartedAtMs + 60 * 60 * 1000
+  );
   const remainingMs = profile
     ? Math.max(0, profile.trialEndsAtMs - nowMs)
     : 0;
   const trialExpired = Boolean(
     !isAdminUser &&
       profile &&
-      profile.subscriptionStatus !== 'active' &&
-      (profile.subscriptionStatus === 'expired' || remainingMs <= 0)
+      (profile.subscriptionStatus === 'expired' ||
+        (profile.subscriptionStatus === 'trial' && remainingMs <= 0) ||
+        (hasPaidExpiry && remainingMs <= 0))
   );
 
-  // Persist expired status cleanly once the 40-min timer hits 0 (never for admin)
+  // Persist expired status cleanly once timer hits 0 (never for admin)
   useEffect(() => {
     if (
       !isAdminUser &&
       profile &&
       trialExpired &&
-      profile.subscriptionStatus === 'trial' &&
+      (profile.subscriptionStatus === 'trial' || hasPaidExpiry) &&
       !expiredMarkedRef.current
     ) {
       expiredMarkedRef.current = true;
@@ -237,7 +244,7 @@ export default function App() {
       setProfile((prev) => (prev ? { ...prev, subscriptionStatus: 'expired' } : prev));
       void markTrialExpired(profile.uid);
     }
-  }, [isAdminUser, profile, trialExpired]);
+  }, [isAdminUser, profile, trialExpired, hasPaidExpiry]);
 
   // Refs for latest state inside polling callbacks
   const stateRef = useRef({
@@ -1159,6 +1166,8 @@ export default function App() {
               }}
             />
           )}
+
+          {activeView === 'deriv' && <DerivBotView />}
 
           {activeView === 'ai' && <ChartAnalyzerView />}
 

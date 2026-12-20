@@ -18,6 +18,7 @@ export type SignalAction = 'BUY' | 'SELL' | 'HOLD';
 
 export type NavView =
   | 'signals'
+  | 'deriv'
   | 'ai'
   | 'dashboard'
   | 'customize'
@@ -60,6 +61,12 @@ export interface UserPreferencesDoc {
 
 export type SubscriptionStatus = 'trial' | 'active' | 'expired';
 
+export type SubscriptionPlan =
+  | 'trial_40m'
+  | 'weekly'
+  | 'monthly_1200_mzn'
+  | 'custom_minutes';
+
 export interface UserProfileDoc {
   uid: string;
   email: string;
@@ -67,7 +74,7 @@ export interface UserProfileDoc {
   trialStartedAtMs: number;
   trialEndsAtMs: number;
   subscriptionStatus: SubscriptionStatus;
-  subscriptionPlan: 'trial_40m' | 'monthly_1200_mzn';
+  subscriptionPlan: SubscriptionPlan;
 }
 
 export interface AdminUserRow extends UserProfileDoc {

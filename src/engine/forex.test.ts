@@ -23,6 +23,7 @@ import { evaluateStrategySignal } from './strategies';
 import { runBacktest, runOptimization } from './backtester';
 import { buildPairSignalReport, formatSignalShareText } from './signals';
 import { applyLiveQuoteToCandles, convertSeriesToCandles } from './fastforex';
+import { computeNextDerivStake, evaluateDerivSignal } from './deriv';
 import type { OpenPosition } from '../types/forex';
 
 test('SMA and EMA produce expected values on linear series', () => {
@@ -316,4 +317,46 @@ test('Consensus signal engine outputs BUY, SELL, or WAIT with consistent SL/TP a
   const text = formatSignalShareText(report, 'FastForex');
   assert.ok(text.includes('EUR/USD'));
   assert.ok(text.includes('FastForex'));
+});
+
+test('Deriv signal evaluator and stake progression enforce bounds safely', () => {
+  assert.equal(evaluateDerivSignal([100, 101, 102], 'ema_rsi').action, 'HOLD');
+
+  const uptrend = Array.from({ length: 40 }, (_, i) => 1000 + i * 0.6);
+  const momUp = evaluateDerivSignal(uptrend, 'momentum');
+  assert.equal(momUp.action, 'CALL');
+
+  const downtrend = Array.from({ length: 40 }, (_, i) => 1000 - i * 0.6);
+  const momDown = evaluateDerivSignal(downtrend, 'momentum');
+  assert.equal(momDown.action, 'PUT');
+
+  // Martingale disabled stays at base stake
+  assert.equal(
+    computeNextDerivStake(2, 3, {
+      martingaleEnabled: false,
+      martingaleMultiplier: 2,
+      martingaleMaxSteps: 3,
+    }),
+    2
+  );
+
+  // Martingale enabled caps steps cleanly at martingaleMaxSteps
+  assert.equal(
+    computeNextDerivStake(1, 5, {
+      martingaleEnabled: true,
+      martingaleMultiplier: 2,
+      martingaleMaxSteps: 2,
+    }),
+    4
+  );
+
+  // Minimum Deriv stake floor enforced
+  assert.equal(
+    computeNextDerivStake(0.1, 0, {
+      martingaleEnabled: false,
+      martingaleMultiplier: 2,
+      martingaleMaxSteps: 2,
+    }),
+    0.35
+  );
 });

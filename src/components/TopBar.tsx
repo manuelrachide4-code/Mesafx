@@ -10,6 +10,7 @@ interface TopBarProps {
 
 const VIEW_TITLES: Record<NavView, string> = {
   signals: 'Sinais Compra/Venda',
+  deriv: 'Bot Deriv',
   ai: 'Análise IA',
   dashboard: 'Painel & Gráfico',
   customize: 'Moedas & Indicadores',

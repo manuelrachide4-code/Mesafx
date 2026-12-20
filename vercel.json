@@ -4,6 +4,7 @@
   "framework": "vite",
   "rewrites": [
     { "source": "/api/(.*)", "destination": "/api/index" },
-    { "source": "/((?!api/).*)", "destination": "/index.html" }
+    { "source": "/auth/deriv/callback(.*)", "destination": "/api/index" },
+    { "source": "/((?!api/|auth/deriv/callback).*)", "destination": "/index.html" }
   ]
 }

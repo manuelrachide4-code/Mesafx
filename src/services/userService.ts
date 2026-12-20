@@ -79,8 +79,22 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
       const rawStatus = data.subscriptionStatus;
       let subscriptionStatus: SubscriptionStatus =
         rawStatus === 'active' || rawStatus === 'expired' ? rawStatus : 'trial';
+      const rawPlan = data.subscriptionPlan;
+      const subscriptionPlan =
+        rawPlan === 'monthly_1200_mzn' ||
+        rawPlan === 'weekly' ||
+        rawPlan === 'custom_minutes'
+          ? rawPlan
+          : 'trial_40m';
 
-      if (subscriptionStatus === 'trial' && now >= trialEndsAtMs) {
+      const hasPaidExpiry =
+        subscriptionStatus === 'active' &&
+        trialEndsAtMs > trialStartedAtMs + 60 * 60 * 1000;
+
+      if (
+        (subscriptionStatus === 'trial' && now >= trialEndsAtMs) ||
+        (hasPaidExpiry && now >= trialEndsAtMs)
+      ) {
         subscriptionStatus = 'expired';
         void markTrialExpired(user.uid);
       }
@@ -95,10 +109,7 @@ export async function ensureUserProfile(user: User): Promise<UserProfileDoc> {
         trialStartedAtMs,
         trialEndsAtMs,
         subscriptionStatus,
-        subscriptionPlan:
-          data.subscriptionPlan === 'monthly_1200_mzn'
-            ? 'monthly_1200_mzn'
-            : 'trial_40m',
+        subscriptionPlan,
       };
     }
 

@@ -61,7 +61,7 @@ service cloud.firestore {
         && data.trialStartedAt is timestamp
         && data.trialEndsAt is timestamp
         && data.subscriptionStatus in ['trial', 'active', 'expired']
-        && data.subscriptionPlan in ['trial_40m', 'monthly_1200_mzn']
+        && data.subscriptionPlan in ['trial_40m', 'weekly', 'monthly_1200_mzn', 'custom_minutes']
         && data.updatedAt is timestamp;
     }
 
@@ -193,7 +193,13 @@ service cloud.firestore {
           )
           || (
             isOwner(userId)
-            && existing().subscriptionStatus == 'trial'
+            && (
+              existing().subscriptionStatus == 'trial'
+              || (
+                existing().subscriptionStatus == 'active'
+                && existing().trialEndsAt > existing().trialStartedAt + duration.value(60, 'm')
+              )
+            )
             && incoming().subscriptionStatus == 'expired'
             && request.time >= existing().trialEndsAt
             && incoming().diff(existing()).affectedKeys().hasOnly(['subscriptionStatus', 'updatedAt'])

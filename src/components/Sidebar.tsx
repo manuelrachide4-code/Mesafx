@@ -1,6 +1,7 @@
 import {
   Activity,
   BarChart3,
+  Bot,
   Camera,
   Clock,
   CreditCard,
@@ -31,6 +32,7 @@ interface SidebarProps {
 
 const NAV_ITEMS: { id: NavView; label: string; icon: typeof Activity }[] = [
   { id: 'signals', label: 'Sinais Compra/Venda', icon: Radio },
+  { id: 'deriv', label: 'Bot Deriv', icon: Bot },
   { id: 'ai', label: 'Análise IA', icon: Camera },
   { id: 'dashboard', label: 'Painel & Gráfico', icon: Activity },
   { id: 'customize', label: 'Moedas & Indicadores', icon: Settings2 },
@@ -42,8 +44,17 @@ const NAV_ITEMS: { id: NavView; label: string; icon: typeof Activity }[] = [
 
 function formatCountdown(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
-  const m = Math.floor(totalSec / 60);
+  const days = Math.floor(totalSec / 86400);
+  if (days >= 1) {
+    const hours = Math.floor((totalSec % 86400) / 3600);
+    return `${days}d ${hours}h`;
+  }
+  const hours = Math.floor(totalSec / 3600);
+  const m = Math.floor((totalSec % 3600) / 60);
   const s = totalSec % 60;
+  if (hours >= 1) {
+    return `${String(hours).padStart(2, '0')}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  }
   return `${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
 }
 
@@ -151,7 +162,13 @@ export function Sidebar({
         <div className="pt-2.5 border-t border-[#1a222d] space-y-2">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[#8b9bb0]">
-              {isAdmin ? 'Acesso' : isPaid ? 'Plano' : 'Teste grátis'}
+              {isAdmin
+                ? 'Acesso'
+                : isPaid
+                ? profile.subscriptionPlan === 'weekly'
+                  ? 'Semanal'
+                  : 'Mensal'
+                : 'Teste / Tempo'}
             </span>
             <span
               className={`font-mono tabular-nums font-semibold ${
@@ -164,7 +181,13 @@ export function Sidebar({
                   : 'text-[#e5ebf3]'
               }`}
             >
-              {isAdmin ? 'Admin' : isPaid ? 'Ativo' : formatCountdown(remainingMs)}
+              {isAdmin
+                ? 'Admin'
+                : isPaid
+                ? profile.trialEndsAtMs > profile.trialStartedAtMs + 60 * 60 * 1000
+                  ? formatCountdown(remainingMs)
+                  : 'Ativo'
+                : formatCountdown(remainingMs)}
             </span>
           </div>
 

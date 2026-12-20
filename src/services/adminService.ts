@@ -12,13 +12,23 @@ import { db, handleFirestoreError, OperationType } from '../firebase';
 import {
   AdminPaymentRow,
   AdminUserRow,
+  SubscriptionPlan,
   SubscriptionStatus,
 } from '../types/forex';
 
 export const ADMIN_EMAIL = 'neliocriar@gmail.com';
+export const DAY_MS = 24 * 60 * 60 * 1000;
+export const MINUTE_MS = 60 * 1000;
 
 export function isAdminEmail(email?: string | null): boolean {
   return (email || '').trim().toLowerCase() === ADMIN_EMAIL;
+}
+
+function normalizePlan(raw: unknown): SubscriptionPlan {
+  if (raw === 'monthly_1200_mzn' || raw === 'weekly' || raw === 'custom_minutes') {
+    return raw;
+  }
+  return 'trial_40m';
 }
 
 function toMillis(value: unknown, fallback = 0): number {
@@ -40,7 +50,7 @@ export async function listAllUsers(): Promise<AdminUserRow[]> {
       const trialEndsAtMs = toMillis(
         data.trialEndsAt,
         trialStartedAtMs > 0
-          ? trialStartedAtMs + TRIAL_DURATION_MINUTES * 60 * 1000
+          ? trialStartedAtMs + TRIAL_DURATION_MINUTES * MINUTE_MS
           : 0
       );
       const rawStatus = data.subscriptionStatus;
@@ -55,10 +65,7 @@ export async function listAllUsers(): Promise<AdminUserRow[]> {
         trialStartedAtMs,
         trialEndsAtMs,
         subscriptionStatus,
-        subscriptionPlan:
-          data.subscriptionPlan === 'monthly_1200_mzn'
-            ? 'monthly_1200_mzn'
-            : 'trial_40m',
+        subscriptionPlan: normalizePlan(data.subscriptionPlan),
         updatedAtMs: toMillis(data.updatedAt, trialStartedAtMs),
       };
     });
@@ -100,17 +107,61 @@ export async function listAllPayments(): Promise<AdminPaymentRow[]> {
   }
 }
 
-export async function adminActivateUserPlan(uid: string): Promise<void> {
+export async function adminSetUserAccess(
+  uid: string,
+  options: {
+    status: 'active' | 'trial';
+    plan: SubscriptionPlan;
+    durationMs: number;
+    baseMs?: number;
+  }
+): Promise<number> {
   const path = `users/${uid}`;
+  const startMs = Math.max(Date.now(), options.baseMs ?? Date.now());
+  const endsMs = startMs + Math.max(MINUTE_MS, Math.round(options.durationMs));
   try {
     await updateDoc(doc(db, 'users', uid), {
-      subscriptionStatus: 'active',
-      subscriptionPlan: 'monthly_1200_mzn',
+      trialEndsAt: Timestamp.fromMillis(endsMs),
+      subscriptionStatus: options.status,
+      subscriptionPlan: options.plan,
       updatedAt: serverTimestamp(),
     });
+    return endsMs;
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, path);
   }
+}
+
+export async function adminActivateUserPlan(uid: string): Promise<number> {
+  return adminSetUserAccess(uid, {
+    status: 'active',
+    plan: 'monthly_1200_mzn',
+    durationMs: 30 * DAY_MS,
+  });
+}
+
+export async function adminActivateWeeklyPlan(uid: string): Promise<number> {
+  return adminSetUserAccess(uid, {
+    status: 'active',
+    plan: 'weekly',
+    durationMs: 7 * DAY_MS,
+  });
+}
+
+export async function adminGrantMinutes(
+  uid: string,
+  minutes: number,
+  currentEndsAtMs = 0,
+  extend = false
+): Promise<number> {
+  const safeMinutes = Math.max(1, Math.min(43200, Math.round(minutes)));
+  const baseMs = extend && currentEndsAtMs > Date.now() ? currentEndsAtMs : Date.now();
+  return adminSetUserAccess(uid, {
+    status: 'trial',
+    plan: safeMinutes === TRIAL_DURATION_MINUTES && !extend ? 'trial_40m' : 'custom_minutes',
+    durationMs: safeMinutes * MINUTE_MS,
+    baseMs,
+  });
 }
 
 export async function adminExpireUser(uid: string): Promise<void> {
@@ -126,32 +177,19 @@ export async function adminExpireUser(uid: string): Promise<void> {
 }
 
 export async function adminResetTrial(uid: string): Promise<number> {
-  const path = `users/${uid}`;
-  const trialEndsMs = Date.now() + TRIAL_DURATION_MINUTES * 60 * 1000;
-  try {
-    await updateDoc(doc(db, 'users', uid), {
-      trialStartedAt: serverTimestamp(),
-      trialEndsAt: Timestamp.fromMillis(trialEndsMs),
-      subscriptionStatus: 'trial',
-      subscriptionPlan: 'trial_40m',
-      updatedAt: serverTimestamp(),
-    });
-    return trialEndsMs;
-  } catch (error) {
-    handleFirestoreError(error, OperationType.UPDATE, path);
-  }
+  return adminGrantMinutes(uid, TRIAL_DURATION_MINUTES, 0, false);
 }
 
 export async function adminConfirmPaymentAndActivate(
   ownerId: string,
   paymentId: string
-): Promise<void> {
+): Promise<number> {
   const payPath = `users/${ownerId}/payments/${paymentId}`;
   try {
     await updateDoc(doc(db, 'users', ownerId, 'payments', paymentId), {
       status: 'completed',
     });
-    await adminActivateUserPlan(ownerId);
+    return await adminActivateUserPlan(ownerId);
   } catch (error) {
     handleFirestoreError(error, OperationType.UPDATE, payPath);
   }
