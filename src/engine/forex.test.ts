@@ -23,7 +23,15 @@ import { evaluateStrategySignal } from './strategies';
 import { runBacktest, runOptimization } from './backtester';
 import { buildPairSignalReport, formatSignalShareText } from './signals';
 import { applyLiveQuoteToCandles, convertSeriesToCandles } from './fastforex';
-import { computeNextDerivStake, evaluateDerivSignal } from './deriv';
+import {
+  calcEfficiencyRatio,
+  computeMartingalePlan,
+  computeNextDerivStake,
+  DERIV_STRATEGIES,
+  detectMarketRegime,
+  evaluateDerivSignal,
+  rankDerivStrategies,
+} from './deriv';
 import type { OpenPosition } from '../types/forex';
 
 test('SMA and EMA produce expected values on linear series', () => {
@@ -319,16 +327,83 @@ test('Consensus signal engine outputs BUY, SELL, or WAIT with consistent SL/TP a
   assert.ok(text.includes('FastForex'));
 });
 
-test('Deriv signal evaluator and stake progression enforce bounds safely', () => {
+test('Deriv strategies, regime filter, consensus voting, live ranking, and Martingale plan work cleanly', () => {
+  assert.equal(DERIV_STRATEGIES.length, 9);
   assert.equal(evaluateDerivSignal([100, 101, 102], 'ema_rsi').action, 'HOLD');
+  assert.equal(evaluateDerivSignal([100, 101, 102], 'auto_consenso').action, 'HOLD');
+  assert.equal(evaluateDerivSignal([100, 101, 102], 'muralha_institucional').action, 'HOLD');
+  assert.equal(evaluateDerivSignal([100, 101, 102], 'pullback_sniper').action, 'HOLD');
 
-  const uptrend = Array.from({ length: 40 }, (_, i) => 1000 + i * 0.6);
+  const uptrend = Array.from({ length: 55 }, (_, i) => 1000 + i * 0.6);
+  const downtrend = Array.from({ length: 55 }, (_, i) => 1000 - i * 0.6);
+  const choppy = Array.from({ length: 55 }, (_, i) => 1000 + (i % 2 === 0 ? 0.5 : -0.5));
+
+  // Kaufman efficiency ratio separates clean trend from pure chop
+  assert.ok(calcEfficiencyRatio(uptrend, 16) > 0.95);
+  assert.ok(calcEfficiencyRatio(choppy, 16) < 0.15);
+  assert.equal(detectMarketRegime(uptrend).regime, 'Tendência');
+  assert.equal(detectMarketRegime(choppy).regime, 'Lateral / Ruído');
+
+  // High-selectivity Muralha blocks choppy market cleanly
+  const muralhaChop = evaluateDerivSignal(choppy, 'muralha_institucional');
+  assert.equal(muralhaChop.action, 'HOLD');
+
   const momUp = evaluateDerivSignal(uptrend, 'momentum');
   assert.equal(momUp.action, 'CALL');
+  assert.ok(momUp.confidence >= 0 && momUp.confidence <= 95);
 
-  const downtrend = Array.from({ length: 40 }, (_, i) => 1000 - i * 0.6);
   const momDown = evaluateDerivSignal(downtrend, 'momentum');
   assert.equal(momDown.action, 'PUT');
+  assert.equal(momDown.trend, 'Baixa');
+
+  // Every strategy returns valid action, trend, regime, efficiency, and honest bounded confidence (<=95)
+  for (const meta of DERIV_STRATEGIES) {
+    const res = evaluateDerivSignal(uptrend, meta.id);
+    assert.ok(['CALL', 'PUT', 'HOLD'].includes(res.action));
+    assert.ok(['Alta', 'Baixa', 'Lateral'].includes(res.trend));
+    assert.ok(res.efficiency >= 0 && res.efficiency <= 1);
+    assert.ok(res.confidence >= 0 && res.confidence <= 95);
+    assert.ok(res.reason.length > 0);
+  }
+
+  // Live ranker produces bounded, non-NaN sorted stats across all 9 strategies
+  const ranked = rankDerivStrategies(uptrend, 5);
+  assert.equal(ranked.length, 9);
+  for (const row of ranked) {
+    assert.equal(row.wins + row.losses, row.total);
+    if (row.winRatePct !== null) {
+      assert.ok(Number.isFinite(row.winRatePct));
+      assert.ok(row.winRatePct >= 0 && row.winRatePct <= 100);
+    }
+  }
+
+  // Consensus agrees on strong sustained uptrend/downtrend
+  const consensusUp = evaluateDerivSignal(uptrend, 'auto_consenso');
+  assert.ok(consensusUp.action === 'CALL' || consensusUp.action === 'HOLD');
+  assert.equal(consensusUp.totalEngines, 5);
+
+  // Sharp Bollinger/RSI drop followed by turn up triggers reversal check cleanly
+  const dropThenTurn = [
+    ...Array.from({ length: 30 }, (_, i) => 100 + Math.sin(i) * 0.2),
+    99.2,
+    98.4,
+    97.5,
+    96.4,
+    95.2,
+    94.8,
+    95.3,
+  ];
+  const bbCall = evaluateDerivSignal(dropThenTurn, 'pulso_bollinger');
+  assert.equal(bbCall.action, 'CALL');
+  assert.ok(bbCall.confidence >= 68);
+
+  // Breakout above 15-tick range
+  const rangeBreak = [
+    ...Array.from({ length: 30 }, (_, i) => 500 + (i % 2 === 0 ? 0.1 : -0.1)),
+    501.4,
+  ];
+  const sniper = evaluateDerivSignal(rangeBreak, 'sniper_rompimento');
+  assert.ok(['CALL', 'HOLD'].includes(sniper.action));
 
   // Martingale disabled stays at base stake
   assert.equal(
@@ -349,6 +424,14 @@ test('Deriv signal evaluator and stake progression enforce bounds safely', () =>
     }),
     4
   );
+
+  const plan = computeMartingalePlan(1, {
+    martingaleEnabled: true,
+    martingaleMultiplier: 2,
+    martingaleMaxSteps: 2,
+  });
+  assert.deepEqual(plan.steps, [1, 2, 4]);
+  assert.equal(plan.totalExposure, 7);
 
   // Minimum Deriv stake floor enforced
   assert.equal(

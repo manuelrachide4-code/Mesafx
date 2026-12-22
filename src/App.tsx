@@ -115,7 +115,15 @@ export default function App() {
   );
 
   // Navigation & desk state
-  const [activeView, setActiveView] = useState<NavView>('signals');
+  const [activeView, setActiveView] = useState<NavView>(() => {
+    try {
+      const params = new URLSearchParams(window.location.search);
+      if (params.get('view') === 'deriv') return 'deriv';
+    } catch {
+      // Ignore invalid URL context
+    }
+    return 'signals';
+  });
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   const [selectedPair, setSelectedPair] = useState<PairSymbol>(

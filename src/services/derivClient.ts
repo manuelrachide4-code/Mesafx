@@ -41,8 +41,16 @@ const DERIV_PUBLIC_WS = 'wss://api.derivws.com/trading/v1/options/ws/public';
 
 export interface DerivOAuthConfig {
   oauthConfigured: boolean;
+  statelessReady?: boolean;
   redirectUri: string;
   scope: string;
+}
+
+export interface DerivSessionStatus {
+  connected: boolean;
+  mode: 'oauth' | 'pat' | null;
+  appId: string | null;
+  remembered: boolean;
 }
 
 export async function fetchDerivOAuthConfig(): Promise<DerivOAuthConfig> {
@@ -57,15 +65,63 @@ export async function fetchDerivOAuthConfig(): Promise<DerivOAuthConfig> {
   return (await resp.json()) as DerivOAuthConfig;
 }
 
-export async function fetchDerivOAuthStatus(): Promise<boolean> {
+export async function fetchDerivSessionStatus(): Promise<DerivSessionStatus> {
   const resp = await fetch('/api/deriv/status', {
     method: 'GET',
     credentials: 'include',
     cache: 'no-store',
   });
-  if (!resp.ok) return false;
-  const data = (await resp.json()) as { connected?: boolean };
-  return Boolean(data.connected);
+  if (!resp.ok) {
+    return { connected: false, mode: null, appId: null, remembered: false };
+  }
+  const data = (await resp.json()) as Partial<DerivSessionStatus>;
+  return {
+    connected: Boolean(data.connected),
+    mode: data.mode === 'pat' || data.mode === 'oauth' ? data.mode : null,
+    appId: typeof data.appId === 'string' && data.appId ? data.appId : null,
+    remembered: Boolean(data.remembered),
+  };
+}
+
+export async function fetchDerivOAuthStatus(): Promise<boolean> {
+  return (await fetchDerivSessionStatus()).connected;
+}
+
+export async function saveDerivPatSession(
+  token: string,
+  appId: string,
+  remember: boolean
+): Promise<{ accounts: DerivAccountInfo[]; appId: string; remembered: boolean }> {
+  const resp = await fetch('/api/deriv/session/pat', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    cache: 'no-store',
+    body: JSON.stringify({ token: token.trim(), appId: appId.trim(), remember }),
+  });
+  const raw = await resp.text();
+  if (!resp.ok) {
+    throw new Error(parseErrorText(resp.status, raw));
+  }
+  let parsed: {
+    appId?: string;
+    remembered?: boolean;
+    accountsPayload?: unknown;
+  } = {};
+  try {
+    parsed = JSON.parse(raw) as typeof parsed;
+  } catch {
+    throw new Error('Resposta inválida ao salvar sessão Deriv.');
+  }
+  const accounts = normalizeAccountList(parsed.accountsPayload);
+  if (accounts.length === 0) {
+    throw new Error('Nenhuma conta Deriv Options encontrada para este token.');
+  }
+  return {
+    accounts,
+    appId: typeof parsed.appId === 'string' && parsed.appId ? parsed.appId : appId.trim(),
+    remembered: Boolean(parsed.remembered),
+  };
 }
 
 export async function fetchDerivOAuthUrl(): Promise<string> {
@@ -96,7 +152,7 @@ function buildAuthHeaders(token: string, appId?: string): Record<string, string>
     Authorization: `Bearer ${token.trim()}`,
     Accept: 'application/json',
   };
-  const cleanAppId = (appId || '').replace(/[^0-9]/g, '');
+  const cleanAppId = (appId || '').trim().replace(/[^a-zA-Z0-9_-]/g, '');
   if (cleanAppId) {
     headers['Deriv-App-ID'] = cleanAppId;
   }
@@ -208,6 +264,8 @@ export class DerivWsClient {
   private pingTimer: number | null = null;
   private handlers: DerivClientHandlers;
   private destroyed = false;
+  private directBuyMode: 'underlying_symbol' | 'symbol' | 'proposal' = 'underlying_symbol';
+  private activeTickSubId: string | null = null;
 
   constructor(handlers: DerivClientHandlers = {}) {
     this.handlers = handlers;
@@ -437,8 +495,46 @@ export class DerivWsClient {
   }
 
   public async subscribeTicks(symbol: string): Promise<void> {
-    await this.sendFireAndForget({ forget_all: 'ticks' });
-    await this.sendFireAndForget({ ticks: symbol, subscribe: 1 });
+    if (this.activeTickSubId) {
+      const oldId = this.activeTickSubId;
+      this.activeTickSubId = null;
+      await this.request({ forget: oldId }).catch(() => undefined);
+    } else {
+      await this.request({ forget_all: 'ticks' }).catch(() => undefined);
+    }
+    const resp = await this.request({ ticks: symbol, subscribe: 1 });
+    const sub = resp.subscription as { id?: string } | undefined;
+    if (sub?.id) this.activeTickSubId = sub.id;
+  }
+
+  /**
+   * Fetches tick history and attaches a live tick stream in one sequential,
+   * race-free handshake (avoids forget_all cancelling the new subscription).
+   */
+  public async subscribeTicksWithHistory(symbol: string, count = 90): Promise<number[]> {
+    if (this.activeTickSubId) {
+      const oldId = this.activeTickSubId;
+      this.activeTickSubId = null;
+      await this.request({ forget: oldId }).catch(() => undefined);
+    } else {
+      await this.request({ forget_all: 'ticks' }).catch(() => undefined);
+    }
+    const resp = await this.request({
+      ticks_history: symbol,
+      count,
+      end: 'latest',
+      style: 'ticks',
+      subscribe: 1,
+    });
+    const sub = resp.subscription as { id?: string } | undefined;
+    if (sub?.id) {
+      this.activeTickSubId = sub.id;
+    }
+    const history = resp.history as { prices?: unknown[] } | undefined;
+    if (!history || !Array.isArray(history.prices)) return [];
+    return history.prices
+      .map((p) => Number(p))
+      .filter((n) => Number.isFinite(n) && n > 0);
   }
 
   public async buyRiseFallContract(params: {
@@ -448,8 +544,99 @@ export class DerivWsClient {
     currency: string;
     duration: number;
     durationUnit: DerivDurationUnit;
-  }): Promise<{ contractId: number; buyPrice: number; payout: number; longcode: string }> {
+  }): Promise<{
+    contractId: number;
+    buyPrice: number;
+    payout: number;
+    longcode: string;
+    latencyMs: number;
+  }> {
+    const startedAt = performance.now();
     const amount = Number(Math.max(0.35, params.stake).toFixed(2));
+    const duration = Math.max(1, Math.floor(params.duration));
+
+    const finishBuy = (
+      buy: { contract_id?: number; buy_price?: number; payout?: number; longcode?: string } | undefined,
+      fallbackPayout = 0
+    ) => {
+      if (!buy?.contract_id) {
+        throw new Error('Ordem não confirmada pela Deriv.');
+      }
+      const contractId = Number(buy.contract_id);
+      const latencyMs = Math.max(1, Math.round(performance.now() - startedAt));
+      // Fire-and-forget live contract tracking (0ms added to fill latency)
+      void this.sendFireAndForget({
+        proposal_open_contract: 1,
+        contract_id: contractId,
+        subscribe: 1,
+      });
+      return {
+        contractId,
+        buyPrice: Number(buy.buy_price ?? amount),
+        payout: Number(buy.payout ?? fallbackPayout),
+        longcode: String(buy.longcode ?? ''),
+        latencyMs,
+      };
+    };
+
+    const isSchemaFallbackError = (err: unknown): boolean => {
+      const msg = (err instanceof Error ? err.message : String(err)).toLowerCase();
+      return (
+        msg.includes('unexpected') ||
+        msg.includes('unrecognised') ||
+        msg.includes('unrecognized') ||
+        msg.includes('additionalproperties') ||
+        msg.includes('underlying_symbol') ||
+        msg.includes('property symbol') ||
+        msg.includes('inputvalidationfailed') ||
+        msg.includes('invalid symbol') ||
+        msg.includes('missing required')
+      );
+    };
+
+    // Fast path: single round-trip direct buy (cuts execution time roughly in half)
+    if (this.directBuyMode !== 'proposal') {
+      const tryDirect = async (symbolKey: 'underlying_symbol' | 'symbol') => {
+        const buyResp = await this.request({
+          buy: 1,
+          price: amount,
+          parameters: {
+            amount,
+            basis: 'stake',
+            contract_type: params.contractType,
+            currency: params.currency,
+            duration,
+            duration_unit: params.durationUnit,
+            [symbolKey]: params.symbol,
+          },
+        });
+        return finishBuy(
+          buyResp.buy as
+            | { contract_id?: number; buy_price?: number; payout?: number; longcode?: string }
+            | undefined
+        );
+      };
+
+      if (this.directBuyMode === 'underlying_symbol') {
+        try {
+          return await tryDirect('underlying_symbol');
+        } catch (err) {
+          if (!isSchemaFallbackError(err)) throw err;
+          this.directBuyMode = 'symbol';
+        }
+      }
+
+      if (this.directBuyMode === 'symbol') {
+        try {
+          return await tryDirect('symbol');
+        } catch (err) {
+          if (!isSchemaFallbackError(err)) throw err;
+          this.directBuyMode = 'proposal';
+        }
+      }
+    }
+
+    // Compatible fallback: 2-step proposal -> buy
     const proposalResp = await this.request({
       proposal: 1,
       amount,
@@ -457,7 +644,7 @@ export class DerivWsClient {
       contract_type: params.contractType,
       currency: params.currency,
       underlying_symbol: params.symbol,
-      duration: Math.max(1, Math.floor(params.duration)),
+      duration,
       duration_unit: params.durationUnit,
     });
 
@@ -473,30 +660,17 @@ export class DerivWsClient {
       price: Number((proposal.ask_price ?? amount).toFixed(2)),
     });
 
-    const buy = buyResp.buy as
-      | { contract_id?: number; buy_price?: number; payout?: number; longcode?: string }
-      | undefined;
-    if (!buy?.contract_id) {
-      throw new Error('Ordem não confirmada pela Deriv.');
-    }
-
-    const contractId = Number(buy.contract_id);
-    void this.sendFireAndForget({
-      proposal_open_contract: 1,
-      contract_id: contractId,
-      subscribe: 1,
-    });
-
-    return {
-      contractId,
-      buyPrice: Number(buy.buy_price ?? amount),
-      payout: Number(buy.payout ?? proposal.payout ?? 0),
-      longcode: String(buy.longcode ?? ''),
-    };
+    return finishBuy(
+      buyResp.buy as
+        | { contract_id?: number; buy_price?: number; payout?: number; longcode?: string }
+        | undefined,
+      proposal.payout ?? 0
+    );
   }
 
   public disconnect(silent = false): void {
     this.destroyed = true;
+    this.activeTickSubId = null;
     this.stopPing();
     this.rejectAllPending(new Error('Desconectado pelo utilizador.'));
     if (this.ws) {
@@ -597,7 +771,11 @@ export class DerivWsClient {
     }
 
     if (msgType === 'tick') {
-      const t = data.tick as { symbol?: string; quote?: number; epoch?: number } | undefined;
+      const sub = data.subscription as { id?: string } | undefined;
+      const t = data.tick as { symbol?: string; quote?: number; epoch?: number; id?: string } | undefined;
+      if (!this.activeTickSubId) {
+        this.activeTickSubId = sub?.id ?? t?.id ?? null;
+      }
       if (t && t.symbol && typeof t.quote === 'number') {
         this.handlers.onTick?.(t.symbol, t.quote, Number(t.epoch ?? Date.now() / 1000));
       }
