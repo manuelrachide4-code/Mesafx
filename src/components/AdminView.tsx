@@ -5,9 +5,12 @@ import {
   Calendar,
   CheckCircle2,
   Clock,
+  Copy,
   CreditCard,
   RefreshCw,
+  Save,
   Search,
+  Settings,
   Shield,
   Users,
   X,
@@ -23,6 +26,14 @@ import {
   listAllPayments,
   listAllUsers,
 } from '../services/adminService';
+import {
+  AppPublicConfig,
+  DEFAULT_APP_PUBLIC_CONFIG,
+  fetchAppPublicConfig,
+  fetchIntegrationsStatus,
+  IntegrationsStatusPayload,
+  saveAppPublicConfig,
+} from '../services/configService';
 import { AdminPaymentRow, AdminUserRow, SubscriptionPlan } from '../types/forex';
 
 interface AdminViewProps {
@@ -30,7 +41,7 @@ interface AdminViewProps {
   emailVerified: boolean;
 }
 
-type AdminTab = 'users' | 'payments';
+type AdminTab = 'users' | 'payments' | 'settings';
 type UserFilter = 'all' | 'trial' | 'active' | 'expired';
 type PaymentFilter = 'all' | 'pending' | 'completed' | 'failed';
 
@@ -111,6 +122,14 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
   const [minutesTarget, setMinutesTarget] = useState<AdminUserRow | null>(null);
   const [customMinutes, setCustomMinutes] = useState('40');
   const [extendCurrent, setExtendCurrent] = useState(false);
+  const [appConfigForm, setAppConfigForm] = useState<AppPublicConfig>({
+    ...DEFAULT_APP_PUBLIC_CONFIG,
+  });
+  const [integrationsStatus, setIntegrationsStatus] = useState<IntegrationsStatusPayload | null>(
+    null
+  );
+  const [savingConfig, setSavingConfig] = useState(false);
+  const [copiedEnv, setCopiedEnv] = useState(false);
 
   useEffect(() => {
     const t = window.setInterval(() => setNowMs(Date.now()), 1000);
@@ -125,9 +144,16 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
     setLoading(true);
     setError(null);
     try {
-      const [u, p] = await Promise.all([listAllUsers(), listAllPayments()]);
+      const [u, p, cfg, intStatus] = await Promise.all([
+        listAllUsers(),
+        listAllPayments(),
+        fetchAppPublicConfig(),
+        fetchIntegrationsStatus(),
+      ]);
       setUsers(u);
       setPayments(p);
+      setAppConfigForm(cfg);
+      setIntegrationsStatus(intStatus);
     } catch {
       setError(
         'Não foi possível carregar os dados do Firestore. Verifique se iniciou sessão com Google na conta de administrador.'
@@ -495,6 +521,18 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
         >
           Pagamentos M-Pesa ({payments.length})
         </button>
+        <button
+          type="button"
+          onClick={() => setTab('settings')}
+          className={`px-4 py-2 text-xs font-semibold rounded-sm transition-colors cursor-pointer whitespace-nowrap inline-flex items-center gap-1.5 ${
+            tab === 'settings'
+              ? 'bg-[#1a2433] text-[#e5ebf3]'
+              : 'text-[#8b9bb0] hover:text-[#e5ebf3]'
+          }`}
+        >
+          <Settings className="w-3.5 h-3.5" />
+          <span>Configurações</span>
+        </button>
       </div>
 
       {/* USERS TAB */}
@@ -809,6 +847,232 @@ export function AdminView({ currentUserEmail, emailVerified }: AdminViewProps) {
                   })}
               </tbody>
             </table>
+          </div>
+        </div>
+      )}
+
+      {/* SETTINGS TAB (Firestore public config + Vercel integration status) */}
+      {tab === 'settings' && (
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+          {/* Firestore-synced public settings */}
+          <div className="lg:col-span-7 bg-[#11161e] border border-[#202a38] rounded-md p-5 space-y-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-[#e5ebf3]">
+                Definições no Firebase Firestore
+              </h3>
+              <p className="text-xs text-[#8b9bb0] mt-1">
+                Guardadas em <span className="font-mono">appConfig/public</span> e sincronizadas
+                automaticamente entre preview e Vercel. Não coloque chaves API privadas aqui.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5 text-xs">
+              <div>
+                <label htmlFor="cfg-price" className="block text-[#cbd5e1] mb-1.5">
+                  Preço mensal (MT)
+                </label>
+                <input
+                  id="cfg-price"
+                  type="number"
+                  min={1}
+                  max={1000000}
+                  value={appConfigForm.priceMzn}
+                  onChange={(e) =>
+                    setAppConfigForm((prev) => ({
+                      ...prev,
+                      priceMzn: Number(e.target.value) || 1200,
+                    }))
+                  }
+                  className="w-full h-10 bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md px-3 font-mono text-sm text-[#e5ebf3]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-trial" className="block text-[#cbd5e1] mb-1.5">
+                  Teste grátis (minutos)
+                </label>
+                <input
+                  id="cfg-trial"
+                  type="number"
+                  min={1}
+                  max={43200}
+                  value={appConfigForm.trialMinutes}
+                  onChange={(e) =>
+                    setAppConfigForm((prev) => ({
+                      ...prev,
+                      trialMinutes: Number(e.target.value) || 40,
+                    }))
+                  }
+                  className="w-full h-10 bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md px-3 font-mono text-sm text-[#e5ebf3]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-mpesa-manual" className="block text-[#cbd5e1] mb-1.5">
+                  Número M-Pesa manual (alternativa)
+                </label>
+                <input
+                  id="cfg-mpesa-manual"
+                  type="tel"
+                  value={appConfigForm.mpesaManualNumber}
+                  onChange={(e) =>
+                    setAppConfigForm((prev) => ({
+                      ...prev,
+                      mpesaManualNumber: e.target.value,
+                    }))
+                  }
+                  placeholder="Ex.: 25884XXXXXXX"
+                  className="w-full h-10 bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md px-3 font-mono text-sm text-[#e5ebf3] placeholder:text-[#64748b]"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="cfg-whatsapp" className="block text-[#cbd5e1] mb-1.5">
+                  WhatsApp de suporte
+                </label>
+                <input
+                  id="cfg-whatsapp"
+                  type="tel"
+                  value={appConfigForm.supportWhatsApp}
+                  onChange={(e) =>
+                    setAppConfigForm((prev) => ({
+                      ...prev,
+                      supportWhatsApp: e.target.value,
+                    }))
+                  }
+                  placeholder="Ex.: 25884XXXXXXX"
+                  className="w-full h-10 bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md px-3 font-mono text-sm text-[#e5ebf3] placeholder:text-[#64748b]"
+                />
+              </div>
+            </div>
+
+            <div className="text-xs">
+              <label htmlFor="cfg-notice" className="block text-[#cbd5e1] mb-1.5">
+                Mensagem para clientes no ecrã de pagamento (opcional)
+              </label>
+              <textarea
+                id="cfg-notice"
+                rows={2}
+                maxLength={240}
+                value={appConfigForm.paymentNotice}
+                onChange={(e) =>
+                  setAppConfigForm((prev) => ({
+                    ...prev,
+                    paymentNotice: e.target.value,
+                  }))
+                }
+                placeholder="Ex.: Envie o comprovativo no WhatsApp após transferir para ativação rápida."
+                className="w-full bg-[#0b0f14] border border-[#293546] focus:border-[#3b82f6] focus:outline-none rounded-md p-3 text-xs text-[#e5ebf3] placeholder:text-[#64748b]"
+              />
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+              <span className="text-[11px] text-[#73849b]">
+                {appConfigForm.updatedAtMs
+                  ? `Última gravação: ${formatDateTime(appConfigForm.updatedAtMs)}`
+                  : 'Ainda não gravado no Firestore (a usar valores padrão).'}
+              </span>
+              <button
+                type="button"
+                disabled={savingConfig || !emailVerified}
+                onClick={async () => {
+                  setSavingConfig(true);
+                  setError(null);
+                  setNotice(null);
+                  try {
+                    const saved = await saveAppPublicConfig(appConfigForm, currentUserEmail);
+                    setAppConfigForm(saved);
+                    setNotice('Configurações guardadas no Firebase Firestore.');
+                  } catch {
+                    setError('Não foi possível guardar no Firestore. Confirme o login de administrador.');
+                  } finally {
+                    setSavingConfig(false);
+                  }
+                }}
+                className="inline-flex items-center gap-2 px-4 h-10 bg-[#3b82f6] hover:bg-[#2563eb] disabled:opacity-50 text-white text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <Save className="w-3.5 h-3.5" />
+                <span>{savingConfig ? 'A guardar...' : 'Guardar no Firebase'}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Live integration status (booleans only — no secret values ever sent to browser) */}
+          <div className="lg:col-span-5 bg-[#11161e] border border-[#202a38] rounded-md p-5 space-y-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-[#e5ebf3]">
+                Estado das chaves neste domínio
+              </h3>
+              <p className="text-[11px] text-[#8b9bb0] mt-1 font-mono break-all">
+                {integrationsStatus?.host || window.location.host}
+              </p>
+            </div>
+
+            <div className="space-y-2 text-xs">
+              {(
+                [
+                  { key: 'fastforex', label: 'FASTFOREX_API_KEY', desc: 'Cotações e sinais reais' },
+                  { key: 'mpesa', label: 'MPESA_API_KEY', desc: 'Cobrança automática M-Pesa' },
+                  { key: 'gemini', label: 'GEMINI_API_KEY', desc: 'Análise de gráficos IA' },
+                  { key: 'derivClientId', label: 'DERIV_CLIENT_ID', desc: 'Login OAuth Deriv' },
+                  { key: 'derivSessionSecret', label: 'DERIV_SESSION_SECRET', desc: 'Cookies seguros Vercel' },
+                ] as const
+              ).map((item) => {
+                const ok = Boolean(integrationsStatus?.integrations[item.key]);
+                return (
+                  <div
+                    key={item.key}
+                    className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-md bg-[#0b0f14] border border-[#1d2735]"
+                  >
+                    <div className="min-w-0">
+                      <div className="font-mono text-[11px] text-[#e5ebf3] truncate">
+                        {item.label}
+                      </div>
+                      <div className="text-[11px] text-[#73849b]">{item.desc}</div>
+                    </div>
+                    <span
+                      className={`text-[11px] font-semibold whitespace-nowrap ${
+                        ok ? 'text-[#22c55e]' : 'text-[#d97706]'
+                      }`}
+                    >
+                      {integrationsStatus === null ? '—' : ok ? 'Ativa' : 'Em falta'}
+                    </span>
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="space-y-2 pt-1">
+              <button
+                type="button"
+                onClick={async () => {
+                  const template = [
+                    'FASTFOREX_API_KEY=',
+                    'MPESA_API_KEY=',
+                    'GEMINI_API_KEY=',
+                    'DERIV_CLIENT_ID=',
+                    'DERIV_SESSION_SECRET=',
+                  ].join('\n');
+                  try {
+                    await navigator.clipboard.writeText(template);
+                    setCopiedEnv(true);
+                    window.setTimeout(() => setCopiedEnv(false), 2000);
+                  } catch {
+                    setNotice('Copie os 5 nomes acima para Vercel → Settings → Environment Variables.');
+                  }
+                }}
+                className="w-full h-10 inline-flex items-center justify-center gap-2 bg-[#161d27] hover:bg-[#1e2736] border border-[#2a384c] text-[#e5ebf3] text-xs font-semibold rounded-md cursor-pointer"
+              >
+                <Copy className="w-3.5 h-3.5" />
+                <span>{copiedEnv ? 'Nomes copiados!' : 'Copiar nomes para Vercel'}</span>
+              </button>
+              <p className="text-[11px] text-[#73849b] leading-relaxed">
+                Por segurança, chaves API privadas nunca ficam legíveis no navegador. Em produção
+                na Vercel, adicione-as em{' '}
+                <span className="text-[#cbd5e1]">Settings → Environment Variables</span> e faça{' '}
+                <span className="text-[#cbd5e1]">Redeploy</span>.
+              </p>
+            </div>
           </div>
         </div>
       )}

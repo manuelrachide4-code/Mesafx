@@ -33,7 +33,7 @@
         },
         "subscriptionPlan": {
           "type": "string",
-          "enum": ["trial_40m", "monthly_1200_mzn"]
+          "enum": ["trial_40m", "weekly", "monthly_1200_mzn", "custom_minutes"]
         },
         "updatedAt": {
           "type": "string",
@@ -138,6 +138,50 @@
         "providerId",
         "createdAt"
       ]
+    },
+    "AppPublicConfig": {
+      "title": "AppPublicConfig",
+      "description": "Configurações públicas não-secretas geridas pelo administrador no Firestore (preço, teste, contacto e pagamento manual). Nunca guarda chaves API privadas.",
+      "type": "object",
+      "properties": {
+        "priceMzn": {
+          "type": "number"
+        },
+        "trialMinutes": {
+          "type": "number"
+        },
+        "mpesaManualNumber": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^[0-9+()\\-\\s]*$"
+        },
+        "supportWhatsApp": {
+          "type": "string",
+          "maxLength": 30,
+          "pattern": "^[0-9+()\\-\\s]*$"
+        },
+        "paymentNotice": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "updatedBy": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "priceMzn",
+        "trialMinutes",
+        "mpesaManualNumber",
+        "supportWhatsApp",
+        "paymentNotice",
+        "updatedBy",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -152,6 +196,10 @@
     "/users/{userId}/payments/{paymentId}": {
       "schema": { "$ref": "#/entities/MpesaPayment" },
       "description": "Histórico de pedidos de pagamento M-Pesa (1200 MT)."
+    },
+    "/appConfig/{configId}": {
+      "schema": { "$ref": "#/entities/AppPublicConfig" },
+      "description": "Configuração pública da MesaFX sincronizada entre preview e Vercel (sem segredos API)."
     }
   }
 }

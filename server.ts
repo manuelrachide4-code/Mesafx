@@ -958,6 +958,20 @@ app.get('/api/mpesa/status', (_req: Request, res: Response) => {
   });
 });
 
+app.get('/api/admin/integrations-status', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({
+    host: String(req.headers['x-forwarded-host'] ?? req.headers.host ?? ''),
+    integrations: {
+      fastforex: getApiKey().length > 0,
+      mpesa: getMpesaApiKey().length > 0,
+      gemini: (process.env.GEMINI_API_KEY || '').trim().length > 0,
+      derivClientId: getDerivClientId().length > 0,
+      derivSessionSecret: hasDerivCookieSecret(),
+    },
+  });
+});
+
 app.post('/api/mpesa/create-payment', async (req: Request, res: Response) => {
   const apiKey = getMpesaApiKey();
   if (!apiKey) {

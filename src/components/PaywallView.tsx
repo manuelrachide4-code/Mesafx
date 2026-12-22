@@ -2,6 +2,11 @@ import { FormEvent, useEffect, useState } from 'react';
 import { Clock, LogOut, Smartphone, X } from 'lucide-react';
 import { SUBSCRIPTION_PRICE_MZN } from '../engine/constants';
 import { isAdminEmail } from '../services/adminService';
+import {
+  AppPublicConfig,
+  DEFAULT_APP_PUBLIC_CONFIG,
+  fetchAppPublicConfig,
+} from '../services/configService';
 import { recordMpesaPayment } from '../services/userService';
 import { UserProfileDoc } from '../types/forex';
 
@@ -30,6 +35,9 @@ export function PaywallView({
   const [phone, setPhone] = useState('25884');
   const [submitting, setSubmitting] = useState(false);
   const [mpesaConfigured, setMpesaConfigured] = useState<boolean | null>(null);
+  const [publicCfg, setPublicCfg] = useState<AppPublicConfig>({
+    ...DEFAULT_APP_PUBLIC_CONFIG,
+  });
   const [error, setError] = useState<string | null>(null);
   const [paymentResult, setPaymentResult] = useState<{
     reference: string;
@@ -40,18 +48,24 @@ export function PaywallView({
 
   useEffect(() => {
     let active = true;
-    fetch('/api/mpesa/status')
-      .then((r) => r.json())
-      .then((d: { configured?: boolean }) => {
-        if (active) setMpesaConfigured(Boolean(d.configured));
-      })
-      .catch(() => {
-        if (active) setMpesaConfigured(false);
-      });
+    void Promise.all([
+      fetch('/api/mpesa/status')
+        .then((r) => r.json())
+        .then((d: { configured?: boolean }) => Boolean(d.configured))
+        .catch(() => false),
+      fetchAppPublicConfig(),
+    ]).then(([configured, cfg]) => {
+      if (!active) return;
+      setMpesaConfigured(configured);
+      setPublicCfg(cfg);
+    });
     return () => {
       active = false;
     };
   }, []);
+
+  const activePrice = publicCfg.priceMzn || SUBSCRIPTION_PRICE_MZN;
+  const whatsappDigits = publicCfg.supportWhatsApp.replace(/[^0-9]/g, '');
 
   const handlePay = async (e: FormEvent) => {
     e.preventDefault();
@@ -69,6 +83,26 @@ export function PaywallView({
 
     setSubmitting(true);
     try {
+      // If automatic gateway is unavailable on this domain and admin set a manual M-Pesa number in Firestore,
+      // record a clean pending request so the admin can confirm & activate from Admin -> Pagamentos.
+      if (mpesaConfigured === false && publicCfg.mpesaManualNumber) {
+        const uidTag = profile.uid.replace(/[^a-zA-Z0-9]/g, '').slice(0, 6).toUpperCase() || 'USR';
+        const refId = `MESAFX-${uidTag}-${Date.now().toString(36).toUpperCase()}`;
+        await recordMpesaPayment(profile.uid, {
+          reference: refId,
+          phone: normalized,
+          status: 'pending',
+          providerId: 'manual_mpesa',
+        });
+        setPaymentResult({
+          reference: refId,
+          phone: normalized,
+          amount: activePrice,
+          status: 'aguarda confirmação do administrador',
+        });
+        return;
+      }
+
       const resp = await fetch('/api/mpesa/create-payment', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -168,27 +202,57 @@ export function PaywallView({
             </div>
             <div className="text-right shrink-0">
               <div className="font-mono text-2xl font-bold tabular-nums text-[#e5ebf3]">
-                {SUBSCRIPTION_PRICE_MZN.toLocaleString('pt-PT')} MT
+                {activePrice.toLocaleString('pt-PT')} MT
               </div>
               <div className="text-[11px] text-[#8b9bb0]">mensal</div>
             </div>
           </div>
 
+          {publicCfg.paymentNotice && (
+            <div className="px-3.5 py-2.5 bg-[#132238] border border-[#2a4a73] rounded-md text-xs text-[#bfdbfe] leading-relaxed">
+              {publicCfg.paymentNotice}
+            </div>
+          )}
+
           {mpesaConfigured === false && (
-            <div className="px-3.5 py-2.5 bg-[#261c0b] border border-[#78350f] rounded-md text-xs text-[#fcd34d] leading-relaxed">
-              {isAdminEmail(profile.email) ? (
+            <div className="px-3.5 py-2.5 bg-[#261c0b] border border-[#78350f] rounded-md text-xs text-[#fcd34d] leading-relaxed space-y-1.5">
+              {publicCfg.mpesaManualNumber ? (
                 <>
+                  <div className="font-semibold">Transferência M-Pesa manual</div>
+                  <p>
+                    Envie{' '}
+                    <span className="font-mono font-semibold">
+                      {activePrice.toLocaleString('pt-PT')} MT
+                    </span>{' '}
+                    para{' '}
+                    <span className="font-mono font-semibold">{publicCfg.mpesaManualNumber}</span>{' '}
+                    e registe abaixo o seu número para confirmação.
+                  </p>
+                </>
+              ) : isAdminEmail(profile.email) ? (
+                <p>
                   Configure <span className="font-mono">MPESA_API_KEY</span> em{' '}
                   <span className="font-semibold">
-                    Secrets (ou Vercel → Settings → Environment Variables + Redeploy)
+                    Vercel → Settings → Environment Variables + Redeploy
                   </span>{' '}
-                  para ativar cobranças M-Pesa reais neste domínio.
-                </>
+                  ou defina um número M-Pesa manual em{' '}
+                  <span className="font-semibold">Admin → Configurações</span>.
+                </p>
               ) : (
-                <>
+                <p>
                   O pagamento automático por M-Pesa está temporariamente indisponível. Contacte o
                   suporte ou tente novamente mais tarde.
-                </>
+                </p>
+              )}
+              {whatsappDigits.length >= 8 && (
+                <a
+                  href={`https://wa.me/${whatsappDigits}`}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-block font-semibold text-[#86efac] hover:underline"
+                >
+                  Enviar comprovativo no WhatsApp
+                </a>
               )}
             </div>
           )}
@@ -247,12 +311,14 @@ export function PaywallView({
 
             <button
               type="submit"
-              disabled={submitting}
+              disabled={submitting || (mpesaConfigured === false && !publicCfg.mpesaManualNumber)}
               className="w-full h-11 bg-[#dc2626] hover:bg-[#b91c1c] disabled:opacity-50 text-white text-sm font-semibold rounded-md transition-colors cursor-pointer whitespace-nowrap"
             >
               {submitting
-                ? 'A enviar pedido M-Pesa...'
-                : `Pagar ${SUBSCRIPTION_PRICE_MZN.toLocaleString('pt-PT')} MT com M-Pesa`}
+                ? 'A registar pedido...'
+                : mpesaConfigured === false && publicCfg.mpesaManualNumber
+                ? `Registar pagamento manual (${activePrice.toLocaleString('pt-PT')} MT)`
+                : `Pagar ${activePrice.toLocaleString('pt-PT')} MT com M-Pesa`}
             </button>
           </form>
 

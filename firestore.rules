@@ -164,6 +164,37 @@ service cloud.firestore {
         && data.createdAt is timestamp;
     }
 
+    function isValidAppPublicConfig(data) {
+      return data.keys().hasAll([
+          'priceMzn',
+          'trialMinutes',
+          'mpesaManualNumber',
+          'supportWhatsApp',
+          'paymentNotice',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'priceMzn',
+          'trialMinutes',
+          'mpesaManualNumber',
+          'supportWhatsApp',
+          'paymentNotice',
+          'updatedBy',
+          'updatedAt'
+        ])
+        && data.priceMzn is number && data.priceMzn >= 1 && data.priceMzn <= 1000000
+        && data.trialMinutes is number && data.trialMinutes >= 1 && data.trialMinutes <= 43200
+        && data.mpesaManualNumber is string && data.mpesaManualNumber.size() <= 30
+        && data.mpesaManualNumber.matches('^[0-9+()\\-\\s]*$')
+        && data.supportWhatsApp is string && data.supportWhatsApp.size() <= 30
+        && data.supportWhatsApp.matches('^[0-9+()\\-\\s]*$')
+        && data.paymentNotice is string && data.paymentNotice.size() <= 240
+        && data.updatedBy is string && data.updatedBy.size() <= 160
+        && data.updatedBy == request.auth.token.email
+        && data.updatedAt is timestamp;
+    }
+
     // User profile & 40-minute trial tracking (strict PII isolation)
     match /users/{userId} {
       allow get: if isValidId(userId) && (isOwner(userId) || isAdmin());
@@ -264,6 +295,18 @@ service cloud.firestore {
     // Admin cross-user payment overview (collectionGroup('payments'))
     match /{path=**}/payments/{paymentId} {
       allow read: if isAdmin();
+    }
+
+    // Non-secret public application settings (managed exclusively by verified admin)
+    match /appConfig/{configId} {
+      allow get: if isValidId(configId) && configId == 'public';
+      allow list: if false;
+      allow create, update: if isValidId(configId)
+        && configId == 'public'
+        && isAdmin()
+        && isValidAppPublicConfig(incoming())
+        && incoming().updatedAt == request.time;
+      allow delete: if false;
     }
   }
 }
