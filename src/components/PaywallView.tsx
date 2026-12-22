@@ -1,6 +1,7 @@
 import { FormEvent, useEffect, useState } from 'react';
 import { Clock, LogOut, Smartphone, X } from 'lucide-react';
 import { SUBSCRIPTION_PRICE_MZN } from '../engine/constants';
+import { isAdminEmail } from '../services/adminService';
 import { recordMpesaPayment } from '../services/userService';
 import { UserProfileDoc } from '../types/forex';
 
@@ -175,9 +176,20 @@ export function PaywallView({
 
           {mpesaConfigured === false && (
             <div className="px-3.5 py-2.5 bg-[#261c0b] border border-[#78350f] rounded-md text-xs text-[#fcd34d] leading-relaxed">
-              Configure a chave completa <span className="font-mono">MPESA_API_KEY</span> em{' '}
-              <span className="font-semibold">Settings → Secrets</span> para enviar cobranças reais
-              para o telemóvel.
+              {isAdminEmail(profile.email) ? (
+                <>
+                  Configure <span className="font-mono">MPESA_API_KEY</span> em{' '}
+                  <span className="font-semibold">
+                    Secrets (ou Vercel → Settings → Environment Variables + Redeploy)
+                  </span>{' '}
+                  para ativar cobranças M-Pesa reais neste domínio.
+                </>
+              ) : (
+                <>
+                  O pagamento automático por M-Pesa está temporariamente indisponível. Contacte o
+                  suporte ou tente novamente mais tarde.
+                </>
+              )}
             </div>
           )}
 
